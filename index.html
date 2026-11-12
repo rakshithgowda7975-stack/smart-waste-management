@@ -1,0 +1,388 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Smart Waste Management System</title>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+
+  <!-- Toast Notification Container -->
+  <div id="notificationContainer"></div>
+
+  <!-- Header -->
+  <header class="app-header">
+    <div class="brand-wrapper">
+      <div class="brand-logo">🗑️</div>
+      <div class="brand-text">
+        <h1>Smart Waste Management System</h1>
+        <div class="subtext">IoT-Based Ultrasonic Distance Monitoring &amp; Automated Cleaner Dispatch</div>
+      </div>
+      <div class="header-status-badge">
+        <span class="status-dot"></span>
+        <span>Ultrasonic HC-SR04 Online</span>
+      </div>
+    </div>
+
+    <div class="header-actions">
+      <button id="btnToggleGPS" class="btn btn-outline" title="Enable or disable live device GPS tracking">📡 Live GPS: OFF</button>
+      <button id="btnSoundToggle" class="btn btn-outline" title="Toggle audio chime on alerts">🔔 Sound: ON</button>
+      <button id="btnResetDemo" class="btn btn-outline" title="Reset bins and logs to baseline demonstration state">🔄 Reset Demo</button>
+    </div>
+  </header>
+
+  <!-- Navigation Tabs -->
+  <nav class="nav-tabs">
+    <button class="tab-btn active" data-tab="tabDashboard">
+      <span>📊 Bins Dashboard</span>
+      <span class="tab-badge danger" id="criticalCountBadge" style="display:none;">0</span>
+    </button>
+    <button class="tab-btn" data-tab="tabSimulator">
+      <span>🔬 Sensor Simulator &amp; Validation</span>
+    </button>
+    <button class="tab-btn" data-tab="tabRoute">
+      <span>🗺️ Collection Route Planner</span>
+    </button>
+    <button class="tab-btn" data-tab="tabAlerts">
+      <span>🔔 Cleaner Alerts &amp; Dispatch</span>
+    </button>
+    <button class="tab-btn" data-tab="tabLogs">
+      <span>📋 Activity &amp; Audit Logs</span>
+    </button>
+  </nav>
+
+  <!-- Main Content Container -->
+  <main class="main-container">
+
+    <!-- ========================================== -->
+    <!-- TAB 1: LIVE BINS DASHBOARD                 -->
+    <!-- ========================================== -->
+    <section id="tabDashboard" class="tab-content active">
+      <!-- Stats Ribbon -->
+      <div class="stats-grid">
+        <div class="stat-card">
+          <div class="stat-info">
+            <h3>Monitored Bins</h3>
+            <div class="stat-value" id="statTotalBins">6</div>
+            <div class="stat-subtext">Active IoT nodes across campus</div>
+          </div>
+          <div class="stat-icon blue">📡</div>
+        </div>
+
+        <div class="stat-card">
+          <div class="stat-info">
+            <h3>Critical / Alert Bins</h3>
+            <div class="stat-value" id="statCriticalBins" style="color: #f87171">2</div>
+            <div class="stat-subtext">Fill level &ge; set alert limit</div>
+          </div>
+          <div class="stat-icon red">🚨</div>
+        </div>
+
+        <div class="stat-card">
+          <div class="stat-info">
+            <h3>Average Campus Fill</h3>
+            <div class="stat-value" id="statAverageFill">54%</div>
+            <div class="stat-subtext">Across all academic zones</div>
+          </div>
+          <div class="stat-icon green">📊</div>
+        </div>
+
+        <div class="stat-card">
+          <div class="stat-info">
+            <h3>Alerts Dispatched</h3>
+            <div class="stat-value" id="statAlertsToday">3</div>
+            <div class="stat-subtext">1-hr cooldown active on repeat</div>
+          </div>
+          <div class="stat-icon amber">🔔</div>
+        </div>
+      </div>
+
+      <!-- Controls & Bins Grid -->
+      <div class="section-header">
+        <div class="section-title">
+          <span>Real-Time Waste Bin Levels</span>
+        </div>
+        <div class="filter-bar">
+          <label style="font-size:0.8rem; color:var(--text-muted)">Filter Status:</label>
+          <select id="filterStatus" class="filter-select">
+            <option value="all">All Bins</option>
+            <option value="critical">Critical (>= Threshold)</option>
+            <option value="warning">Moderate (60% - 79%)</option>
+            <option value="normal">Normal (< 60%)</option>
+          </select>
+        </div>
+      </div>
+
+      <div class="bins-grid" id="binsGrid">
+        <!-- Injected via app.js -->
+      </div>
+    </section>
+
+    <!-- ========================================== -->
+    <!-- TAB 2: SENSOR SIMULATOR & VALIDATION LAB    -->
+    <!-- ========================================== -->
+    <section id="tabSimulator" class="tab-content">
+      <div class="simulator-layout">
+        <!-- Interactive Controls -->
+        <div class="sim-box">
+          <div class="sim-box-title">
+            <span>🔬 Ultrasonic HC-SR04 Sensor Interactive Bench</span>
+          </div>
+          <p class="sim-desc">
+            Simulates the hardware ultrasonic distance sensor attached to the bin lid. The sensor measures distance in centimeters down to the waste surface. Test normal readings, invalid input edge cases, and 1-hour alert cooldown logic.
+          </p>
+
+          <div class="form-group">
+            <label class="form-label" for="simBinSelect">Target Waste Bin:</label>
+            <select id="simBinSelect" class="form-control">
+              <!-- Populated by JavaScript -->
+            </select>
+          </div>
+
+          <div class="form-group">
+            <div style="display:flex; justify-content:space-between; margin-bottom:0.4rem;">
+              <label class="form-label">Simulate Ultrasonic Distance (d):</label>
+              <span style="font-size:0.75rem; color:var(--text-muted)">Bin Height (H): <strong id="simHeightDisplay" style="color:#38bdf8">100 cm</strong></span>
+            </div>
+            <div class="slider-container">
+              <input type="range" id="simDistanceSlider" class="slider-input" min="0" max="150" value="25" step="1">
+              <div class="slider-value-pill" id="simDistanceVal">25 cm</div>
+            </div>
+          </div>
+
+          <div class="form-group">
+            <label class="form-label" for="simDistanceInput">Direct Reading Input (cm):</label>
+            <input type="number" id="simDistanceInput" class="form-control" value="25" placeholder="Enter distance in cm">
+          </div>
+
+          <div style="margin-bottom: 1.25rem;">
+            <div class="form-label" style="margin-bottom: 0.5rem">Simulate Edge Cases &amp; Sensor Glitches:</div>
+            <div style="display: flex; gap: 0.5rem; flex-wrap: wrap;">
+              <button class="btn btn-outline" id="btnSimNegative" title="Negative distance glitch">⚠️ Negative (-12 cm)</button>
+              <button class="btn btn-outline" id="btnSimOverflowDistance" title="Distance exceeding bin height">⚠️ Over Height (145 cm)</button>
+              <button class="btn btn-outline" id="btnSimFull">🔴 Bin Full (8 cm)</button>
+              <button class="btn btn-outline" id="btnSimEmpty">🟢 Bin Empty (100 cm)</button>
+            </div>
+          </div>
+
+          <div style="display: flex; gap: 0.75rem; margin-top: 1rem;">
+            <button class="btn btn-primary" id="btnSendReading" style="flex: 2">🚀 Send Reading to System</button>
+            <button class="btn btn-outline" id="btnToggleSimulate" style="flex: 1.5">▶️ Live Campus Stream</button>
+          </div>
+
+          <div style="margin-top: 1.25rem; padding-top: 1rem; border-top: 1px solid var(--border); display: flex; align-items: center; justify-content: space-between;">
+            <div>
+              <strong style="font-size: 0.825rem; color: #fbbf24;">⚡ Demo Fast-Cooldown Mode:</strong>
+              <div style="font-size: 0.75rem; color: var(--text-muted)">Shortens the 1-hour waiting period to 30 seconds for quick testing.</div>
+            </div>
+            <input type="checkbox" id="chkFastCooldown" style="width: 18px; height: 18px; accent-color: #f59e0b; cursor: pointer;">
+          </div>
+        </div>
+
+        <!-- Proposed Solution Step-by-Step Validation Card -->
+        <div class="sim-box">
+          <div class="sim-box-title">
+            <span>📐 Real-Time Calculation &amp; Rule Engine</span>
+          </div>
+          <p class="sim-desc">
+            Exact implementation of the 6-step proposed solution architecture.
+          </p>
+
+          <div class="calc-card">
+            <!-- Step 1 -->
+            <div class="calc-step">
+              <div class="calc-step-num">1</div>
+              <div>
+                <strong>Sensor Reading (HC-SR04):</strong>
+                <div style="color:var(--text-muted); font-size:0.775rem;" id="calcInputEcho">Distance: 25 cm from bin lid to waste</div>
+              </div>
+            </div>
+
+            <!-- Step 2 -->
+            <div class="calc-step">
+              <div class="calc-step-num">2</div>
+              <div>
+                <strong>Input Validation (Correction of Bad Readings):</strong>
+                <div id="calcValidationStatus" style="font-size:0.8rem; margin-top:0.2rem;">
+                  <span style="color:#34d399">✅ Valid Reading</span> (0 &le; distance &le; height)
+                </div>
+                <div style="font-size:0.75rem; color:var(--text-muted); margin-top:0.15rem">
+                  Corrected Distance Used: <strong id="calcCorrectedDistance" style="color:#38bdf8">25 cm</strong>
+                </div>
+              </div>
+            </div>
+
+            <!-- Step 3 -->
+            <div class="calc-step">
+              <div class="calc-step-num">3</div>
+              <div>
+                <strong>Fill Level Formula Calculation:</strong>
+                <div class="math-formula">Fill Level (%) = [(Bin Height − Distance) / Bin Height] × 100</div>
+                <div id="calcFormulaResult" style="font-size:0.85rem; color:#38bdf8; margin-top:0.2rem">
+                  (100 - 25) / 100 &times; 100 = <strong>75%</strong>
+                </div>
+              </div>
+            </div>
+
+            <!-- Step 4 -->
+            <div class="calc-step">
+              <div class="calc-step-num">4</div>
+              <div>
+                <strong>Threshold Check (Fill &ge; Alert Limit %):</strong>
+                <div id="calcAlertDecision" style="font-size:0.8rem; margin-top:0.2rem;">
+                  <span style="color:#94a3b8">NO (Fill: 75% &lt; Limit: 80%)</span>
+                </div>
+              </div>
+            </div>
+
+            <!-- Step 5 -->
+            <div class="calc-step">
+              <div class="calc-step-num">5</div>
+              <div>
+                <strong>1-Hour Cooldown Filter (Anti-Spam):</strong>
+                <div id="calcCooldownStatus" style="font-size:0.8rem; color:#94a3b8; margin-top:0.2rem">
+                  Cooldown inactive. Timer resets automatically when fill level falls below limit.
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ========================================== -->
+    <!-- TAB 3: COLLECTION ROUTE PLANNER            -->
+    <!-- ========================================== -->
+    <section id="tabRoute" class="tab-content">
+      <div class="section-header">
+        <div>
+          <div class="section-title">
+            <span>🗺️ Application 5: Planning Efficient Routes for Waste Collection</span>
+          </div>
+          <p style="font-size:0.825rem; color:var(--text-muted); margin-top:0.25rem;">
+            Solves the problem statement: Instead of fixed collection schedules that waste fuel and manpower on empty bins, the vehicle only visits bins that are full or in critical alert status.
+          </p>
+        </div>
+      </div>
+
+      <!-- Live GPS Location Ribbon -->
+      <div id="gpsStatusBar" style="background:#1e293b; border:1px solid #334155; border-radius:10px; padding:0.85rem 1.25rem; margin-bottom:1rem; display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:0.75rem;">
+        <div style="display:flex; align-items:center; gap:0.75rem;">
+          <div id="gpsPulseDot" style="width:12px; height:12px; border-radius:50%; background:#64748b;"></div>
+          <div>
+            <div style="font-size:0.85rem; font-weight:700; color:#fff;" id="gpsCoordText">GPS Status: Inactive (Click Acquire to Start)</div>
+            <div style="font-size:0.75rem; color:#94a3b8;" id="gpsSubText">Real-time GPS tracking for collection vehicles and field staff</div>
+          </div>
+        </div>
+        <div style="display:flex; gap:0.5rem; align-items:center; flex-wrap:wrap;">
+          <button class="btn btn-primary" id="btnAcquireGPS" style="font-size:0.775rem;">📍 Locate My Device</button>
+          <button class="btn btn-outline" id="btnSimulateGPS" style="font-size:0.775rem;">🚛 Simulate Vehicle GPS</button>
+        </div>
+      </div>
+
+      <div class="map-canvas-container">
+        <canvas id="campusMapCanvas"></canvas>
+        <div class="map-legend">
+          <div style="font-weight:700; color:#fff; margin-bottom:0.2rem;">Map Legend</div>
+          <div class="legend-item"><span class="legend-dot" style="background:#ef4444"></span> Critical Alert Bin (&ge; 80% Full)</div>
+          <div class="legend-item"><span class="legend-dot" style="background:#f59e0b"></span> Filling Up (60% - 79%)</div>
+          <div class="legend-item"><span class="legend-dot" style="background:#10b981"></span> Normal (< 60% Full)</div>
+          <div class="legend-item"><span class="legend-dot" style="background:#38bdf8"></span> Waste Collection Vehicle Depot</div>
+        </div>
+      </div>
+
+      <div class="route-summary-panel">
+        <div class="stat-card">
+          <div class="stat-info">
+            <h3>Bins Requiring Pickup</h3>
+            <div class="stat-value" id="routeBinsCount">2 Bins</div>
+            <div class="stat-subtext">Dynamic dispatch target</div>
+          </div>
+          <div class="stat-icon red">🎯</div>
+        </div>
+
+        <div class="stat-card">
+          <div class="stat-info">
+            <h3>Optimized Route Distance</h3>
+            <div class="stat-value" id="routeTotalDist">680 meters</div>
+            <div class="stat-subtext">TSP route calculation</div>
+          </div>
+          <div class="stat-icon blue">🧭</div>
+        </div>
+
+        <div class="stat-card">
+          <div class="stat-info">
+            <h3>Efficiency Improvement</h3>
+            <div class="stat-value" id="routeSavings" style="color:#34d399">62% Fuel &amp; Trip Reduction</div>
+            <div class="stat-subtext">Compared to fixed daily routine</div>
+          </div>
+          <div class="stat-icon green">🌱</div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ========================================== -->
+    <!-- TAB 4: CLEANER ALERTS & DISPATCH           -->
+    <!-- ========================================== -->
+    <section id="tabAlerts" class="tab-content">
+      <div class="section-header">
+        <div>
+          <div class="section-title">
+            <span>🔔 Cleaner Staff Alert &amp; Dispatch Console</span>
+          </div>
+          <p style="font-size:0.825rem; color:var(--text-muted); margin-top:0.25rem;">
+            When a bin reaches the alert threshold, automated SMS/notifications with the bin name, fill level, and location are routed to assigned sanitation staff. A 1-hour waiting period blocks repeated notifications.
+          </p>
+        </div>
+      </div>
+
+      <div id="cleanerAlertsList">
+        <!-- Rendered via app.js -->
+      </div>
+    </section>
+
+    <!-- ========================================== -->
+    <!-- TAB 5: ACTIVITY & SENSOR LOG               -->
+    <!-- ========================================== -->
+    <section id="tabLogs" class="tab-content">
+      <div class="section-header">
+        <div class="section-title">
+          <span>📋 System Audit &amp; Activity Log</span>
+        </div>
+        <div style="display:flex; gap:0.5rem">
+          <button class="btn btn-outline" id="btnExportLogs">📥 Export CSV</button>
+          <button class="btn btn-outline" id="btnClearLogs">🗑️ Clear Logs</button>
+        </div>
+      </div>
+
+      <div class="log-table-container">
+        <table class="log-table">
+          <thead>
+            <tr>
+              <th style="width: 110px;">Time</th>
+              <th style="width: 100px;">Bin ID</th>
+              <th style="width: 140px;">Event Type</th>
+              <th>Description / Calculation Record</th>
+            </tr>
+          </thead>
+          <tbody id="logTableBody">
+            <!-- Rendered by app.js -->
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+  </main>
+
+  <!-- Footer -->
+  <footer class="app-footer">
+    <div>Smart Waste Management System using Ultrasonic Sensors &amp; Automated Alerts</div>
+    <div style="margin-top: 0.25rem;">
+      IoT Sensor Network • Real-Time Automated Monitoring &amp; Route Optimization
+    </div>
+  </footer>
+
+  <script src="app.js"></script>
+</body>
+</html>
