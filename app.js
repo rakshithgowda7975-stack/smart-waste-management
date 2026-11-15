@@ -1,12 +1,12 @@
-// Smart Waste Management System - Core Logic with Live GPS Tracking
-// IoT Ultrasonic Monitoring, Automated Cleaner Dispatch & Dynamic Routing
+// EcoPulse Operations - Smart Waste Telemetry & Fleet Dispatch Console
+// Autonomous IoT Ultrasonic Monitoring, Debounce Controller & Route Optimization
 
-// State configuration with real GPS coordinates
 const DEFAULT_BINS = [
   {
-    id: "BIN-001",
-    name: "Main Academic Block (Ground Floor)",
-    location: "Block A - Near North Staircase",
+    id: "BIN-101",
+    nodeId: "NODE-ESP32-01",
+    name: "North Academic Wing - Level 1",
+    location: "Building A, North Lobby Corridor",
     lat: 12.90815,
     lng: 77.56582,
     heightCm: 100,
@@ -15,30 +15,38 @@ const DEFAULT_BINS = [
     lastAlertTime: null,
     cooldownSecondsRemaining: 0,
     cleanerAssigned: "Ramesh Kumar (+91 98451 23411)",
+    battery: "94% (3.82V)",
+    rssi: "-64 dBm",
+    lastService: "Today, 07:45 AM",
     x: 130,
     y: 110,
     status: "normal"
   },
   {
-    id: "BIN-002",
-    name: "CSE Department (3rd Floor Labs)",
-    location: "Block B - Lab Corridor",
+    id: "BIN-102",
+    nodeId: "NODE-ESP32-02",
+    name: "Computing Laboratories - 3rd Floor",
+    location: "Building B, East Lab Concourse",
     lat: 12.90872,
     lng: 77.56645,
     heightCm: 100,
-    currentDistanceCm: 15, // 85% full -> Alert!
+    currentDistanceCm: 15, // 85% full
     alertThresholdPct: 80,
-    lastAlertTime: Date.now() - 15 * 60 * 1000, // 15 mins ago
-    cooldownSecondsRemaining: 2700, // in cooldown
+    lastAlertTime: Date.now() - 15 * 60 * 1000,
+    cooldownSecondsRemaining: 2700,
     cleanerAssigned: "Suresh Gowda (+91 99802 67432)",
+    battery: "88% (3.78V)",
+    rssi: "-69 dBm",
+    lastService: "Yesterday, 06:15 PM",
     x: 290,
     y: 95,
     status: "critical"
   },
   {
-    id: "BIN-003",
-    name: "Central Library Entrance",
-    location: "Library Plaza - Gate 2",
+    id: "BIN-103",
+    nodeId: "NODE-ESP32-03",
+    name: "Central Library Atrium",
+    location: "Main Quadrangle - Gate 2 Entry",
     lat: 12.90920,
     lng: 77.56710,
     heightCm: 120,
@@ -47,30 +55,38 @@ const DEFAULT_BINS = [
     lastAlertTime: null,
     cooldownSecondsRemaining: 0,
     cleanerAssigned: "Mahesh N (+91 97412 88901)",
+    battery: "97% (3.86V)",
+    rssi: "-58 dBm",
+    lastService: "Today, 06:30 AM",
     x: 440,
     y: 170,
     status: "normal"
   },
   {
-    id: "BIN-004",
-    name: "Campus Cafeteria & Food Court",
-    location: "Student Amenity Center - Dining Hall",
+    id: "BIN-104",
+    nodeId: "NODE-ESP32-04",
+    name: "Student Amenity Center - Cafeteria",
+    location: "South Food Court & Dining Concourse",
     lat: 12.90760,
     lng: 77.56615,
     heightCm: 100,
-    currentDistanceCm: 8, // 92% full -> Alert!
+    currentDistanceCm: 8, // 92% full
     alertThresholdPct: 80,
     lastAlertTime: null,
     cooldownSecondsRemaining: 0,
     cleanerAssigned: "Ramesh Kumar (+91 98451 23411)",
+    battery: "82% (3.72V)",
+    rssi: "-72 dBm",
+    lastService: "Yesterday, 09:00 PM",
     x: 210,
     y: 250,
     status: "critical"
   },
   {
-    id: "BIN-005",
-    name: "Indoor Sports Complex & Gym",
-    location: "Ground Floor - Arena Corridor",
+    id: "BIN-105",
+    nodeId: "NODE-ESP32-05",
+    name: "Athletics & Gymnasium Pavilion",
+    location: "Sports Arena - Ground Level Arcade",
     lat: 12.90730,
     lng: 77.56740,
     heightCm: 100,
@@ -79,14 +95,18 @@ const DEFAULT_BINS = [
     lastAlertTime: null,
     cooldownSecondsRemaining: 0,
     cleanerAssigned: "Praveen K (+91 98860 12456)",
+    battery: "91% (3.80V)",
+    rssi: "-65 dBm",
+    lastService: "Today, 08:00 AM",
     x: 480,
     y: 310,
     status: "normal"
   },
   {
-    id: "BIN-006",
-    name: "Bus Bay & Main Exit Gate",
-    location: "Outer Perimeter - Transit Point",
+    id: "BIN-106",
+    nodeId: "NODE-ESP32-06",
+    name: "Transit Terminal & Perimeter Bay",
+    location: "South Entrance Transit Plaza",
     lat: 12.90675,
     lng: 77.56540,
     heightCm: 150,
@@ -95,6 +115,9 @@ const DEFAULT_BINS = [
     lastAlertTime: null,
     cooldownSecondsRemaining: 0,
     cleanerAssigned: "Suresh Gowda (+91 99802 67432)",
+    battery: "79% (3.69V)",
+    rssi: "-74 dBm",
+    lastService: "Today, 05:30 AM",
     x: 130,
     y: 380,
     status: "warning"
@@ -109,10 +132,9 @@ class SmartWasteApp {
     this.soundEnabled = true;
     this.autoSimulate = false;
     this.fastCooldownMode = false;
-    this.cooldownDuration = 3600; // 1 hour in seconds per specification
+    this.cooldownDuration = 3600; // 1-hour debounce standard
 
-    // Live GPS state
-    this.userLocation = null; // { lat, lng, accuracy, timestamp, simulated }
+    this.userLocation = null;
     this.gpsWatchId = null;
     this.simulatedGPSInterval = null;
 
@@ -125,104 +147,113 @@ class SmartWasteApp {
 
   loadBins() {
     try {
-      const saved = localStorage.getItem("dsce_smart_bins");
+      const saved = localStorage.getItem("ecopulse_bins_v2");
       if (saved) {
         const parsed = JSON.parse(saved);
-        // Ensure lat/lng exist on loaded bins
         parsed.forEach(bin => {
           const def = DEFAULT_BINS.find(d => d.id === bin.id);
-          if (def && (!bin.lat || !bin.lng)) {
-            bin.lat = def.lat;
-            bin.lng = def.lng;
+          if (def) {
+            if (!bin.lat || !bin.lng) { bin.lat = def.lat; bin.lng = def.lng; }
+            if (!bin.nodeId) { bin.nodeId = def.nodeId; }
+            if (!bin.battery) { bin.battery = def.battery; }
+            if (!bin.rssi) { bin.rssi = def.rssi; }
+            if (!bin.lastService) { bin.lastService = def.lastService; }
           }
         });
         return parsed;
       }
     } catch (e) {
-      console.warn("Could not load from storage", e);
+      console.warn("Storage read error", e);
     }
     return JSON.parse(JSON.stringify(DEFAULT_BINS));
   }
 
   saveBins() {
     try {
-      localStorage.setItem("dsce_smart_bins", JSON.stringify(this.bins));
+      localStorage.setItem("ecopulse_bins_v2", JSON.stringify(this.bins));
     } catch (e) {}
   }
 
   loadLogs() {
     try {
-      const saved = localStorage.getItem("dsce_waste_logs");
+      const saved = localStorage.getItem("ecopulse_logs_v2");
       if (saved) return JSON.parse(saved);
     } catch (e) {}
     return [
       {
-        id: "L1",
-        timestamp: new Date(Date.now() - 30 * 60 * 1000).toLocaleTimeString(),
-        binId: "BIN-002",
-        type: "VALIDATION",
-        message: "Reading accepted: distance 15 cm. Fill level calculated at 85%."
+        id: "TX-9011",
+        timestamp: new Date(Date.now() - 32 * 60 * 1000).toLocaleTimeString(),
+        binId: "BIN-102",
+        type: "TELEMETRY",
+        message: "Acoustic ping: 15 cm. Volumetric fill computed at 85%."
       },
       {
-        id: "L2",
-        timestamp: new Date(Date.now() - 30 * 60 * 1000).toLocaleTimeString(),
-        binId: "BIN-002",
-        type: "ALERT_SENT",
-        message: "THRESHOLD TRIGGER (>=80%): Alert dispatched to Suresh Gowda. 1-hour cooldown started."
+        id: "TX-9012",
+        timestamp: new Date(Date.now() - 32 * 60 * 1000).toLocaleTimeString(),
+        binId: "BIN-102",
+        type: "DISPATCH",
+        message: "SETPOINT BREACH (>=80%): Automated dispatch ticket created for Suresh Gowda. 60-min hysteresis initiated."
       },
       {
-        id: "L3",
-        timestamp: new Date(Date.now() - 15 * 60 * 1000).toLocaleTimeString(),
-        binId: "BIN-002",
-        type: "COOLDOWN_SKIP",
-        message: "Subsequent reading 14 cm (86%). Alert skipped due to active 1-hour cooldown (preventing alert spam)."
+        id: "TX-9013",
+        timestamp: new Date(Date.now() - 14 * 60 * 1000).toLocaleTimeString(),
+        binId: "BIN-102",
+        type: "HYSTERESIS",
+        message: "Successive ping 14 cm (86%). Redundant dispatch suppressed by 60-minute hysteresis controller."
       }
     ];
   }
 
   saveLogs() {
     try {
-      localStorage.setItem("dsce_waste_logs", JSON.stringify(this.logs.slice(0, 200)));
+      localStorage.setItem("ecopulse_logs_v2", JSON.stringify(this.logs.slice(0, 200)));
     } catch (e) {}
   }
 
   initAudio() {
     try {
-      const AudioContext = window.AudioContext || window.webkitAudioContext;
-      this.audioCtx = new AudioContext();
-    } catch (e) {
-      console.log("Web Audio not supported");
-    }
+      const AudioCtx = window.AudioContext || window.webkitAudioContext;
+      this.audioCtx = new AudioCtx();
+    } catch (e) {}
   }
 
   playAlertSound() {
     if (!this.soundEnabled || !this.audioCtx) return;
     try {
-      if (this.audioCtx.state === 'suspended') {
+      if (this.audioCtx.state === "suspended") {
         this.audioCtx.resume();
       }
-      const osc = this.audioCtx.createOscillator();
-      const gain = this.audioCtx.createGain();
-      osc.type = "sine";
-      osc.frequency.setValueAtTime(880, this.audioCtx.currentTime); // A5
-      osc.frequency.exponentialRampToValueAtTime(440, this.audioCtx.currentTime + 0.35);
+      const t = this.audioCtx.currentTime;
 
-      gain.gain.setValueAtTime(0.3, this.audioCtx.currentTime);
-      gain.gain.exponentialRampToValueAtTime(0.01, this.audioCtx.currentTime + 0.35);
+      // Professional dual-tone chime (587Hz -> 880Hz)
+      const osc1 = this.audioCtx.createOscillator();
+      const gain1 = this.audioCtx.createGain();
+      osc1.type = "sine";
+      osc1.frequency.setValueAtTime(587.33, t);
+      gain1.gain.setValueAtTime(0.12, t);
+      gain1.gain.exponentialRampToValueAtTime(0.001, t + 0.25);
+      osc1.connect(gain1);
+      gain1.connect(this.audioCtx.destination);
+      osc1.start(t);
+      osc1.stop(t + 0.25);
 
-      osc.connect(gain);
-      gain.connect(this.audioCtx.destination);
-      osc.start();
-      osc.stop(this.audioCtx.currentTime + 0.35);
+      const osc2 = this.audioCtx.createOscillator();
+      const gain2 = this.audioCtx.createGain();
+      osc2.type = "sine";
+      osc2.frequency.setValueAtTime(880.0, t + 0.12);
+      gain2.gain.setValueAtTime(0.15, t + 0.12);
+      gain2.gain.exponentialRampToValueAtTime(0.001, t + 0.45);
+      osc2.connect(gain2);
+      gain2.connect(this.audioCtx.destination);
+      osc2.start(t + 0.12);
+      osc2.stop(t + 0.45);
     } catch (e) {}
   }
 
   initElements() {
-    // Navigation
-    this.tabButtons = document.querySelectorAll(".tab-btn");
-    this.tabContents = document.querySelectorAll(".tab-content");
+    this.tabButtons = document.querySelectorAll(".nav-item");
+    this.tabPanes = document.querySelectorAll(".tab-pane");
 
-    // Dashboard
     this.binsGrid = document.getElementById("binsGrid");
     this.statTotalBins = document.getElementById("statTotalBins");
     this.statCriticalBins = document.getElementById("statCriticalBins");
@@ -230,7 +261,6 @@ class SmartWasteApp {
     this.statAlertsToday = document.getElementById("statAlertsToday");
     this.filterStatus = document.getElementById("filterStatus");
 
-    // Simulator
     this.simBinSelect = document.getElementById("simBinSelect");
     this.simDistanceSlider = document.getElementById("simDistanceSlider");
     this.simDistanceInput = document.getElementById("simDistanceInput");
@@ -243,7 +273,6 @@ class SmartWasteApp {
     this.calcAlertDecision = document.getElementById("calcAlertDecision");
     this.calcCooldownStatus = document.getElementById("calcCooldownStatus");
 
-    // Controls
     this.btnSendReading = document.getElementById("btnSendReading");
     this.btnSimNegative = document.getElementById("btnSimNegative");
     this.btnSimOverflowDistance = document.getElementById("btnSimOverflowDistance");
@@ -254,7 +283,6 @@ class SmartWasteApp {
     this.btnSoundToggle = document.getElementById("btnSoundToggle");
     this.btnResetDemo = document.getElementById("btnResetDemo");
 
-    // GPS elements
     this.btnToggleGPS = document.getElementById("btnToggleGPS");
     this.btnAcquireGPS = document.getElementById("btnAcquireGPS");
     this.btnSimulateGPS = document.getElementById("btnSimulateGPS");
@@ -262,22 +290,18 @@ class SmartWasteApp {
     this.gpsCoordText = document.getElementById("gpsCoordText");
     this.gpsSubText = document.getElementById("gpsSubText");
 
-    // Route Canvas
     this.canvas = document.getElementById("campusMapCanvas");
     this.ctx = this.canvas ? this.canvas.getContext("2d") : null;
 
-    // Logs
     this.logTableBody = document.getElementById("logTableBody");
     this.btnExportLogs = document.getElementById("btnExportLogs");
     this.btnClearLogs = document.getElementById("btnClearLogs");
 
-    // Cleaner alert notifications list
     this.cleanerAlertsList = document.getElementById("cleanerAlertsList");
     this.notificationContainer = document.getElementById("notificationContainer");
   }
 
   bindEvents() {
-    // Tab switching
     this.tabButtons.forEach(btn => {
       btn.addEventListener("click", () => {
         const targetTab = btn.getAttribute("data-tab");
@@ -285,16 +309,14 @@ class SmartWasteApp {
       });
     });
 
-    // Sound toggle
     if (this.btnSoundToggle) {
       this.btnSoundToggle.addEventListener("click", () => {
         this.soundEnabled = !this.soundEnabled;
-        this.btnSoundToggle.innerHTML = this.soundEnabled ? "🔔 Sound: ON" : "🔕 Sound: OFF";
-        this.btnSoundToggle.classList.toggle("btn-outline", !this.soundEnabled);
+        this.btnSoundToggle.querySelector("span").textContent = this.soundEnabled ? "Audio: On" : "Audio: Muted";
+        this.btnSoundToggle.classList.toggle("btn-secondary", true);
       });
     }
 
-    // GPS Toggles
     if (this.btnToggleGPS) {
       this.btnToggleGPS.addEventListener("click", () => this.toggleGPS());
     }
@@ -305,34 +327,28 @@ class SmartWasteApp {
       this.btnSimulateGPS.addEventListener("click", () => this.startSimulatedGPS());
     }
 
-    // Reset demo
     if (this.btnResetDemo) {
       this.btnResetDemo.addEventListener("click", () => {
-        if (confirm("Reset all bins, cooldowns and logs to baseline demonstration state?")) {
-          localStorage.removeItem("dsce_smart_bins");
-          localStorage.removeItem("dsce_waste_logs");
+        if (confirm("Reset all sensor nodes, logs, and telemetry to factory default state?")) {
+          localStorage.removeItem("ecopulse_bins_v2");
+          localStorage.removeItem("ecopulse_logs_v2");
           this.bins = JSON.parse(JSON.stringify(DEFAULT_BINS));
           this.logs = [];
-          this.addLog("SYSTEM", "SYS-ALL", "System reinitialized to baseline demonstration state.");
+          this.addLog("SYSTEM", "SYS-00", "Gateway restored to factory baseline state.");
           this.render();
-          this.showToast("System Reset", "All bins and sensor parameters restored.", "info");
+          this.showToast("System Reinitialized", "All receptacles and calibration registers restored.", "info");
         }
       });
     }
 
-    // Filter
     if (this.filterStatus) {
       this.filterStatus.addEventListener("change", () => this.renderBinsGrid());
     }
 
-    // Simulator Bin Selection
     if (this.simBinSelect) {
-      this.simBinSelect.addEventListener("change", () => {
-        this.syncSimulatorWithSelectedBin();
-      });
+      this.simBinSelect.addEventListener("change", () => this.syncSimulatorWithSelectedBin());
     }
 
-    // Slider
     if (this.simDistanceSlider) {
       this.simDistanceSlider.addEventListener("input", (e) => {
         const val = parseFloat(e.target.value);
@@ -342,7 +358,6 @@ class SmartWasteApp {
       });
     }
 
-    // Direct input
     if (this.simDistanceInput) {
       this.simDistanceInput.addEventListener("input", (e) => {
         const val = parseFloat(e.target.value) || 0;
@@ -352,12 +367,11 @@ class SmartWasteApp {
       });
     }
 
-    // Quick bad reading injection buttons
     if (this.btnSimNegative) {
       this.btnSimNegative.addEventListener("click", () => {
         this.simDistanceInput.value = -12;
         this.simDistanceSlider.value = 0;
-        this.simDistanceVal.textContent = `-12 cm (Invalid)`;
+        this.simDistanceVal.textContent = `-12 cm`;
         this.previewCalculation(-12);
       });
     }
@@ -368,7 +382,7 @@ class SmartWasteApp {
         const badVal = bin.heightCm + 45;
         this.simDistanceInput.value = badVal;
         this.simDistanceSlider.value = Math.min(200, badVal);
-        this.simDistanceVal.textContent = `${badVal} cm (Exceeds Height)`;
+        this.simDistanceVal.textContent = `${badVal} cm`;
         this.previewCalculation(badVal);
       });
     }
@@ -376,7 +390,7 @@ class SmartWasteApp {
     if (this.btnSimFull) {
       this.btnSimFull.addEventListener("click", () => {
         const bin = this.getSelectedBin();
-        const dist = Math.round(bin.heightCm * 0.1); // 90% full
+        const dist = Math.round(bin.heightCm * 0.1);
         this.simDistanceInput.value = dist;
         this.simDistanceSlider.value = dist;
         this.simDistanceVal.textContent = `${dist} cm`;
@@ -387,7 +401,7 @@ class SmartWasteApp {
     if (this.btnSimEmpty) {
       this.btnSimEmpty.addEventListener("click", () => {
         const bin = this.getSelectedBin();
-        const dist = bin.heightCm; // 0% full
+        const dist = bin.heightCm;
         this.simDistanceInput.value = dist;
         this.simDistanceSlider.value = dist;
         this.simDistanceVal.textContent = `${dist} cm`;
@@ -395,7 +409,6 @@ class SmartWasteApp {
       });
     }
 
-    // Submit Reading to App
     if (this.btnSendReading) {
       this.btnSendReading.addEventListener("click", () => {
         const rawDistance = parseFloat(this.simDistanceInput.value);
@@ -403,36 +416,33 @@ class SmartWasteApp {
       });
     }
 
-    // Fast Cooldown toggle
     if (this.chkFastCooldown) {
       this.chkFastCooldown.addEventListener("change", (e) => {
         this.fastCooldownMode = e.target.checked;
         this.cooldownDuration = this.fastCooldownMode ? 30 : 3600;
         this.showToast(
-          "Cooldown Mode Updated",
-          this.fastCooldownMode ? "Demo Mode Active: 1-hour simulated in 30 seconds." : "Standard Mode: Real 1-hour cooldown active.",
+          "Debounce Parameter Updated",
+          this.fastCooldownMode ? "Test mode active: Hysteresis period shortened to 30s." : "Production mode: Standard 60-minute debounce active.",
           "info"
         );
       });
     }
 
-    // Auto Simulation toggle
     if (this.btnToggleSimulate) {
       this.btnToggleSimulate.addEventListener("click", () => {
         this.autoSimulate = !this.autoSimulate;
         if (this.autoSimulate) {
-          this.btnToggleSimulate.textContent = "⏸️ Pause Live Stream";
+          this.btnToggleSimulate.textContent = "Pause Telemetry Stream";
           this.btnToggleSimulate.classList.add("btn-danger");
           this.startAutoSimulation();
         } else {
-          this.btnToggleSimulate.textContent = "▶️ Start Live Stream";
+          this.btnToggleSimulate.textContent = "Live Telemetry Feed";
           this.btnToggleSimulate.classList.remove("btn-danger");
           clearInterval(this.autoSimInterval);
         }
       });
     }
 
-    // Export logs
     if (this.btnExportLogs) {
       this.btnExportLogs.addEventListener("click", () => this.exportLogs());
     }
@@ -446,9 +456,6 @@ class SmartWasteApp {
     }
   }
 
-  // =====================================================================
-  // LIVE GPS POSITIONING & HAVERSINE DISTANCE
-  // =====================================================================
   toggleGPS() {
     if (this.gpsWatchId !== null || this.simulatedGPSInterval !== null) {
       this.stopGPS();
@@ -459,12 +466,12 @@ class SmartWasteApp {
 
   startGPS() {
     if (!navigator.geolocation) {
-      this.showToast("GPS Not Supported", "Browser does not support Geolocation. Using simulation.", "warning");
+      this.showToast("GPS Unavailable", "Browser does not support geolocation. Initializing simulated telemetry.", "warning");
       this.startSimulatedGPS();
       return;
     }
 
-    this.showToast("Locating Device", "Requesting live GPS location permissions...", "info");
+    this.showToast("Acquiring GPS", "Requesting hardware coordinate stream...", "info");
 
     const onLocationSuccess = (pos) => {
       this.userLocation = {
@@ -478,8 +485,8 @@ class SmartWasteApp {
     };
 
     const onLocationError = (err) => {
-      console.warn("GPS error", err);
-      this.showToast("GPS Access Unavailable", "Switched to simulated GPS vehicle tracking.", "warning");
+      console.warn("GPS acquire error", err);
+      this.showToast("GPS Inaccessible", "Defaulting to simulated fleet patrol telemetry.", "warning");
       this.startSimulatedGPS();
     };
 
@@ -505,7 +512,6 @@ class SmartWasteApp {
 
     if (this.simulatedGPSInterval) return;
 
-    // Baseline near the smart bins cluster
     this.userLocation = {
       lat: 12.90680,
       lng: 77.56545,
@@ -525,7 +531,7 @@ class SmartWasteApp {
     }, 2000);
 
     this.updateGPSButtonState(true, true);
-    this.showToast("Simulated GPS Active", "Collection vehicle is moving dynamically across the grid.", "info");
+    this.showToast("Patrol Simulation Active", "Collection vehicle telemetry streaming across sector.", "info");
   }
 
   stopGPS() {
@@ -540,25 +546,25 @@ class SmartWasteApp {
     this.userLocation = null;
     this.updateGPSButtonState(false, false);
     this.render();
-    this.showToast("GPS Stopped", "Live device tracking disabled.", "info");
+    this.showToast("GPS Suspended", "Fleet coordinate stream deactivated.", "info");
   }
 
   updateGPSButtonState(active, simulated = false) {
     if (this.btnToggleGPS) {
-      this.btnToggleGPS.innerHTML = active
-        ? (simulated ? "📡 GPS: Sim Active" : "📡 GPS: Live ON")
-        : "📡 Live GPS: OFF";
+      const label = active ? (simulated ? "GPS: Sim Active" : "GPS: Live Active") : "GPS: Offline";
+      this.btnToggleGPS.querySelector("span").textContent = label;
       this.btnToggleGPS.classList.toggle("btn-primary", active);
-      this.btnToggleGPS.classList.toggle("btn-outline", !active);
+      this.btnToggleGPS.classList.toggle("btn-secondary", !active);
     }
 
     if (this.gpsPulseDot) {
-      this.gpsPulseDot.classList.toggle("gps-pulse-active", active);
+      this.gpsPulseDot.style.background = active ? "#38bdf8" : "#64748b";
+      this.gpsPulseDot.style.boxShadow = active ? "0 0 8px #38bdf8" : "none";
     }
 
     if (!active) {
-      if (this.gpsCoordText) this.gpsCoordText.textContent = "GPS Status: Inactive (Click Acquire to Start)";
-      if (this.gpsSubText) this.gpsSubText.textContent = "Real-time GPS tracking for collection vehicles and field staff";
+      if (this.gpsCoordText) this.gpsCoordText.textContent = "GPS Status: Inactive";
+      if (this.gpsSubText) this.gpsSubText.textContent = "Vehicle tracking available via browser geolocation or simulated telemetry";
     }
   }
 
@@ -566,12 +572,11 @@ class SmartWasteApp {
     if (!this.userLocation) return;
 
     if (this.gpsCoordText) {
-      const modeLabel = this.userLocation.simulated ? "Simulated Vehicle" : "Live Device";
-      this.gpsCoordText.innerHTML = `📍 <strong>${modeLabel} GPS:</strong> ${this.userLocation.lat.toFixed(5)}° N, ${this.userLocation.lng.toFixed(5)}° E &bull; Accuracy: &plusmn;${this.userLocation.accuracy}m`;
+      const mode = this.userLocation.simulated ? "Simulated Patrol" : "Live Device";
+      this.gpsCoordText.innerHTML = `${mode}: <strong>${this.userLocation.lat.toFixed(5)}° N, ${this.userLocation.lng.toFixed(5)}° E</strong> (±${this.userLocation.accuracy}m)`;
     }
 
     if (this.gpsSubText) {
-      // Find closest critical bin
       const criticalBins = this.bins.filter(b => {
         const fill = Math.round(((b.heightCm - b.currentDistanceCm) / b.heightCm) * 100);
         return fill >= b.alertThresholdPct;
@@ -589,9 +594,9 @@ class SmartWasteApp {
           }
         });
 
-        this.gpsSubText.innerHTML = `🎯 Nearest Alert Bin: <strong>${closestBin.name}</strong> (${minDistance < 1000 ? minDistance + ' meters' : (minDistance/1000).toFixed(2) + ' km'} away)`;
+        this.gpsSubText.innerHTML = `Nearest Priority Target: <strong>${closestBin.name}</strong> (${minDistance < 1000 ? minDistance + ' m' : (minDistance / 1000).toFixed(2) + ' km'} away)`;
       } else {
-        this.gpsSubText.textContent = "All bins within acceptable levels. No urgent pickup required.";
+        this.gpsSubText.textContent = "All receptacles within normal operational thresholds.";
       }
     }
 
@@ -600,7 +605,7 @@ class SmartWasteApp {
   }
 
   calculateDistanceMeters(lat1, lon1, lat2, lon2) {
-    const R = 6371e3; // Earth radius in metres
+    const R = 6371e3;
     const phi1 = (lat1 * Math.PI) / 180;
     const phi2 = (lat2 * Math.PI) / 180;
     const deltaPhi = ((lat2 - lat1) * Math.PI) / 180;
@@ -616,7 +621,7 @@ class SmartWasteApp {
 
   tagBinWithUserGPS(binId) {
     if (!this.userLocation) {
-      this.showToast("GPS Inactive", "Please click 'Live GPS: OFF' in the header to activate location first.", "warning");
+      this.showToast("GPS Inactive", "Activate GPS via the top navigation bar to capture coordinates.", "warning");
       return;
     }
     const bin = this.bins.find(b => b.id === binId);
@@ -626,8 +631,8 @@ class SmartWasteApp {
     bin.lng = parseFloat(this.userLocation.lng.toFixed(5));
     this.saveBins();
     this.render();
-    this.showToast("GPS Coordinates Updated", `${bin.id} set to: ${bin.lat}° N, ${bin.lng}° E`, "success");
-    this.addLog("GPS_UPDATE", bin.id, `Bin tagged at device GPS: ${bin.lat}, ${bin.lng}.`);
+    this.showToast("Coordinate Tagged", `${bin.id} registered at ${bin.lat}° N, ${bin.lng}° E`, "success");
+    this.addLog("CALIBRATION", bin.id, `Site coordinates recalibrated to ${bin.lat}, ${bin.lng}.`);
   }
 
   openNavigation(lat, lng) {
@@ -639,8 +644,8 @@ class SmartWasteApp {
     this.tabButtons.forEach(btn => {
       btn.classList.toggle("active", btn.getAttribute("data-tab") === tabId);
     });
-    this.tabContents.forEach(content => {
-      content.classList.toggle("active", content.id === tabId);
+    this.tabPanes.forEach(pane => {
+      pane.classList.toggle("active", pane.id === tabId);
     });
 
     if (tabId === "tabRoute") {
@@ -669,22 +674,19 @@ class SmartWasteApp {
     let isValid = true;
     let correctionReason = "";
 
-    // Step 2: Validate reading
     if (rawDistance < 0) {
       isValid = false;
       correctedDistance = 0;
-      correctionReason = "Negative distance detected (sensor reflection error). Clamped to 0 cm (100% full).";
+      correctionReason = "Negative time-of-flight echo detected. Clamped to transducer zero (100% capacity).";
     } else if (rawDistance > bin.heightCm) {
       isValid = false;
       correctedDistance = bin.heightCm;
-      correctionReason = `Distance (${rawDistance} cm) exceeds bin height (${bin.heightCm} cm). Corrected to ${bin.heightCm} cm (empty).`;
+      correctionReason = `Reading (${rawDistance} cm) exceeds maximum chamber depth (${bin.heightCm} cm). Clamped to empty baseline.`;
     }
 
-    // Step 3: Fill level calculation
     const fillPercent = ((bin.heightCm - correctedDistance) / bin.heightCm) * 100;
     const roundedFill = Math.max(0, Math.min(100, Math.round(fillPercent)));
 
-    // Status
     let status = "normal";
     if (roundedFill >= bin.alertThresholdPct) {
       status = "critical";
@@ -707,14 +709,14 @@ class SmartWasteApp {
     const result = this.validateAndCalculate(bin, distance);
 
     if (this.calcInputEcho) {
-      this.calcInputEcho.textContent = `${bin.name} (Height: ${bin.heightCm} cm) | Raw: ${distance} cm`;
+      this.calcInputEcho.textContent = `${bin.name} (Height: ${bin.heightCm} cm) • Raw ping: ${distance} cm`;
     }
 
     if (this.calcValidationStatus) {
       if (result.isValid) {
-        this.calcValidationStatus.innerHTML = `<span style="color:#34d399">✅ Valid Reading</span> (0 cm <= ${distance} cm <= ${bin.heightCm} cm)`;
+        this.calcValidationStatus.innerHTML = `<span style="color:#34d399">Valid acoustic measurement (0 &le; ${distance} cm &le; ${bin.heightCm} cm)</span>`;
       } else {
-        this.calcValidationStatus.innerHTML = `<span style="color:#f87171">⚠️ Error Corrected</span>: ${result.correctionReason}`;
+        this.calcValidationStatus.innerHTML = `<span style="color:#f87171">Acoustic Boundary Filter: ${result.correctionReason}</span>`;
       }
     }
 
@@ -729,19 +731,19 @@ class SmartWasteApp {
     const isThresholdHit = result.fillPercent >= bin.alertThresholdPct;
     if (this.calcAlertDecision) {
       if (isThresholdHit) {
-        this.calcAlertDecision.innerHTML = `<strong style="color:#f87171">YES (Fill: ${result.fillPercent}% &ge; Limit: ${bin.alertThresholdPct}%)</strong>`;
+        this.calcAlertDecision.innerHTML = `<strong style="color:#f87171">TRIGGER ACTIVE (Fill: ${result.fillPercent}% &ge; Setpoint: ${bin.alertThresholdPct}%)</strong>`;
       } else {
-        this.calcAlertDecision.innerHTML = `<span style="color:#94a3b8">NO (Fill: ${result.fillPercent}% &lt; Limit: ${bin.alertThresholdPct}%)</span>`;
+        this.calcAlertDecision.innerHTML = `<span style="color:#94a3b8">Sub-threshold (Fill: ${result.fillPercent}% &lt; Setpoint: ${bin.alertThresholdPct}%)</span>`;
       }
     }
 
     if (this.calcCooldownStatus) {
       if (!isThresholdHit) {
-        this.calcCooldownStatus.textContent = "Cooldown not applicable (Fill < Limit). Timer would reset.";
+        this.calcCooldownStatus.textContent = "Hysteresis inactive (fill below trigger setpoint). Resets timer.";
       } else if (bin.cooldownSecondsRemaining > 0) {
-        this.calcCooldownStatus.innerHTML = `<span style="color:#fbbf24">In Cooldown: ${this.formatTime(bin.cooldownSecondsRemaining)} left. Repeated alert BLOCKED.</span>`;
+        this.calcCooldownStatus.innerHTML = `<span style="color:#fbbf24">Active Hysteresis Window: ${this.formatTime(bin.cooldownSecondsRemaining)} remaining. Duplicate SMS suppressed.</span>`;
       } else {
-        this.calcCooldownStatus.innerHTML = `<span style="color:#34d399">Cooldown Inactive: Alert WILL BE DISPATCHED!</span>`;
+        this.calcCooldownStatus.innerHTML = `<span style="color:#34d399">Hysteresis Cleared: High-priority dispatch will trigger.</span>`;
       }
     }
   }
@@ -756,19 +758,18 @@ class SmartWasteApp {
 
     if (!calc.isValid) {
       this.addLog(
-        "VALIDATION",
+        "FILTER",
         bin.id,
-        `Sensor Anomaly: Raw reading ${rawDistance} cm corrected to ${calc.correctedDistance} cm. ${calc.correctionReason}`
+        `Echo boundary correction: raw ${rawDistance} cm adjusted to ${calc.correctedDistance} cm.`
       );
     } else {
       this.addLog(
-        "SENSOR",
+        "TELEMETRY",
         bin.id,
-        `HC-SR04 Reading: Distance ${calc.correctedDistance} cm. Fill: ${calc.fillPercent}%.`
+        `Ping registered: ${calc.correctedDistance} cm distance, volumetric capacity ${calc.fillPercent}%.`
       );
     }
 
-    // Cooldown reset if below threshold
     if (calc.fillPercent < bin.alertThresholdPct) {
       if (bin.cooldownSecondsRemaining > 0) {
         bin.cooldownSecondsRemaining = 0;
@@ -776,20 +777,19 @@ class SmartWasteApp {
         this.addLog(
           "RESET",
           bin.id,
-          `Bin fill dropped below limit (${calc.fillPercent}% < ${bin.alertThresholdPct}%). 1-hour cooldown timer reset.`
+          `Capacity normalized (${calc.fillPercent}% < ${bin.alertThresholdPct}%). Hysteresis timer reset to zero.`
         );
       }
     } else {
-      // Threshold reached or exceeded
       if (bin.cooldownSecondsRemaining > 0) {
         this.addLog(
-          "COOLDOWN_SKIP",
+          "HYSTERESIS",
           bin.id,
-          `Alert skipped for ${bin.name}. 1-hour waiting period active (${this.formatTime(bin.cooldownSecondsRemaining)} remaining).`
+          `Notification suppressed for ${bin.id} (${this.formatTime(bin.cooldownSecondsRemaining)} remaining on debounce).`
         );
         this.showToast(
-          "Alert Suppressed by Cooldown",
-          `${bin.name} is at ${calc.fillPercent}%, but alert is on hold to prevent notification spam (${this.formatTime(bin.cooldownSecondsRemaining)} left).`,
+          "Notification Suppressed",
+          `${bin.id} breached setpoint (${calc.fillPercent}%), but secondary alert is suppressed by 60-minute hysteresis.`,
           "warning"
         );
       } else {
@@ -798,7 +798,7 @@ class SmartWasteApp {
         this.playAlertSound();
 
         const alertPayload = {
-          id: "ALT-" + Date.now().toString().slice(-4),
+          id: "DISP-" + Date.now().toString().slice(-4),
           binId: bin.id,
           binName: bin.name,
           location: bin.location,
@@ -809,14 +809,14 @@ class SmartWasteApp {
 
         this.alerts.unshift(alertPayload);
         this.addLog(
-          "ALERT_SENT",
+          "DISPATCH",
           bin.id,
-          `CLEANER ALERT DISPATCHED: ${bin.name} at ${calc.fillPercent}% (Limit: ${bin.alertThresholdPct}%). Assigned to ${bin.cleanerAssigned}.`
+          `DISPATCH ISSUED: ${bin.name} breached ${bin.alertThresholdPct}% setpoint (Current: ${calc.fillPercent}%). Assigned to ${bin.cleanerAssigned}.`
         );
 
         this.showToast(
-          `🚨 Critical Alert: ${bin.id}`,
-          `${bin.name} fill level is ${calc.fillPercent}%. Alert dispatched to cleaner.`,
+          `Priority Dispatch: ${bin.id}`,
+          `${bin.name} reached ${calc.fillPercent}% capacity. SMS ticket issued to ${bin.cleanerAssigned.split(' ')[0]}.`,
           "danger"
         );
       }
@@ -835,14 +835,15 @@ class SmartWasteApp {
     bin.status = "normal";
     bin.cooldownSecondsRemaining = 0;
     bin.lastAlertTime = null;
+    bin.lastService = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
 
     this.addLog(
-      "EMPTY_ACTION",
+      "SERVICE",
       bin.id,
-      `Bin emptied by cleaning staff. Fill level reset to 0% (${bin.heightCm} cm distance). Cooldown timer cleared.`
+      `Service event logged. Receptacle cleared to baseline depth (${bin.heightCm} cm). Hysteresis timer cleared.`
     );
 
-    this.showToast("Bin Emptied", `${bin.name} has been cleared and reset.`, "success");
+    this.showToast("Service Confirmed", `${bin.id} has been emptied and reset to baseline capacity.`, "success");
     this.saveBins();
     this.render();
     this.syncSimulatorWithSelectedBin();
@@ -857,7 +858,7 @@ class SmartWasteApp {
           changed = true;
           if (bin.cooldownSecondsRemaining <= 0) {
             bin.cooldownSecondsRemaining = 0;
-            this.addLog("COOLDOWN_EXPIRED", bin.id, `1-hour cooldown window ended. Bin is eligible for subsequent alerts if still full.`);
+            this.addLog("HYSTERESIS", bin.id, `Hysteresis window expired. Node armed for subsequent alerts if threshold remains breached.`);
           }
         }
       });
@@ -884,7 +885,7 @@ class SmartWasteApp {
 
   addLog(type, binId, message) {
     const item = {
-      id: "L" + Date.now().toString().slice(-6),
+      id: "TX-" + Date.now().toString().slice(-4),
       timestamp: new Date().toLocaleTimeString(),
       binId,
       type,
@@ -906,33 +907,24 @@ class SmartWasteApp {
   showToast(title, message, type = "info") {
     if (!this.notificationContainer) return;
     const toast = document.createElement("div");
-    toast.className = "notification-toast";
-
-    let icon = "🔔";
-    if (type === "danger") icon = "🚨";
-    if (type === "warning") icon = "⚠️";
-    if (type === "success") icon = "✅";
+    toast.className = `toast toast-${type}`;
 
     toast.innerHTML = `
-      <div class="toast-icon">${icon}</div>
-      <div class="toast-content">
+      <div class="toast-body">
         <h4>${title}</h4>
         <p>${message}</p>
       </div>
-      <button class="toast-close">&times;</button>
+      <button class="toast-dismiss">&times;</button>
     `;
 
-    toast.querySelector(".toast-close").addEventListener("click", () => toast.remove());
+    toast.querySelector(".toast-dismiss").addEventListener("click", () => toast.remove());
     this.notificationContainer.appendChild(toast);
 
     setTimeout(() => {
       if (toast.parentElement) toast.remove();
-    }, 5500);
+    }, 5000);
   }
 
-  // =====================================================================
-  // RENDERING LOGIC
-  // =====================================================================
   render() {
     this.renderStats();
     this.renderBinsGrid();
@@ -962,7 +954,7 @@ class SmartWasteApp {
     }
     if (this.statAverageFill) this.statAverageFill.textContent = `${avgFill}%`;
     if (this.statAlertsToday) {
-      const alertLogsCount = this.logs.filter(l => l.type === "ALERT_SENT").length;
+      const alertLogsCount = this.logs.filter(l => l.type === "DISPATCH").length;
       this.statAlertsToday.textContent = alertLogsCount;
     }
 
@@ -988,56 +980,54 @@ class SmartWasteApp {
     this.binsGrid.innerHTML = filtered.map(bin => {
       const fill = Math.max(0, Math.min(100, Math.round(((bin.heightCm - bin.currentDistanceCm) / bin.heightCm) * 100)));
       let statusColor = "#10b981";
-      let badgeClass = "badge-green";
-      let statusLabel = "Normal";
+      let badgeClass = "green";
+      let statusLabel = "Nominal";
 
       if (fill >= bin.alertThresholdPct) {
         statusColor = "#ef4444";
-        badgeClass = "badge-red";
-        statusLabel = "CRITICAL ALERT";
+        badgeClass = "red";
+        statusLabel = "Critical Dispatch";
       } else if (fill >= 60) {
         statusColor = "#f59e0b";
-        badgeClass = "badge-amber";
-        statusLabel = "Filling Up";
+        badgeClass = "amber";
+        statusLabel = "Attention Required";
       }
 
       const inCooldown = bin.cooldownSecondsRemaining > 0;
       const cooldownBadge = inCooldown
-        ? `<div class="cooldown-alert-box sent">⏱️ 1-Hr Cooldown Active (${this.formatTime(bin.cooldownSecondsRemaining)})</div>`
+        ? `<div class="cooldown-indicator active">Hysteresis Active: ${this.formatTime(bin.cooldownSecondsRemaining)} debounce</div>`
         : fill >= bin.alertThresholdPct
-        ? `<div class="cooldown-alert-box">⚡ Alert Ready to Dispatch</div>`
+        ? `<div class="cooldown-indicator">Dispatch Alert Armed</div>`
         : ``;
 
       let distanceBadge = "";
       if (this.userLocation) {
         const dMeters = this.calculateDistanceMeters(this.userLocation.lat, this.userLocation.lng, bin.lat, bin.lng);
-        distanceBadge = `<div class="bin-distance-badge">📏 ${dMeters < 1000 ? dMeters + ' m' : (dMeters / 1000).toFixed(2) + ' km'} from you</div>`;
+        distanceBadge = `<span class="chip chip-dist">${dMeters < 1000 ? dMeters + ' m' : (dMeters / 1000).toFixed(2) + ' km'}</span>`;
       }
 
-      const gpsCoordinatesTag = `<div class="gps-pill">📍 ${bin.lat.toFixed(5)}° N, ${bin.lng.toFixed(5)}° E</div>`;
-
       return `
-        <div class="bin-card ${fill >= bin.alertThresholdPct ? 'critical' : ''}">
-          <div class="bin-card-header">
+        <div class="bin-item ${fill >= bin.alertThresholdPct ? 'critical' : ''}">
+          <div class="bin-top">
             <div>
-              <div class="bin-id-tag">${bin.id}</div>
+              <div class="bin-id">${bin.id} &bull; ${bin.nodeId}</div>
               <div class="bin-name">${bin.name}</div>
-              <div class="bin-location">🏢 ${bin.location}</div>
-              <div style="display:flex; gap:0.4rem; flex-wrap:wrap; align-items:center;">
-                ${gpsCoordinatesTag}
+              <div class="bin-loc">${bin.location}</div>
+              <div class="meta-chips">
+                <span class="chip chip-gps">${bin.lat.toFixed(4)}°N, ${bin.lng.toFixed(4)}°E</span>
                 ${distanceBadge}
               </div>
             </div>
-            <span class="badge ${badgeClass}">${statusLabel}</span>
+            <span class="status-pill ${badgeClass}">${statusLabel}</span>
           </div>
 
-          <div class="bin-visual-wrap">
-            <div class="tank-container">
-              <div class="tank-lid"></div>
-              <div class="sensor-indicator" title="HC-SR04 Sensor"></div>
-              <div class="sensor-beam" style="height: ${(100 - fill)}%"></div>
-              <div class="tank-fill" style="height: ${fill}%; background: ${statusColor}"></div>
-              <div class="tank-marks">
+          <div class="bin-middle">
+            <div class="tank-shell">
+              <div class="tank-cap"></div>
+              <div class="sensor-node"></div>
+              <div class="ultrasonic-beam" style="height: ${(100 - fill)}%"></div>
+              <div class="tank-fluid" style="height: ${fill}%; background: ${statusColor}"></div>
+              <div class="tank-graduation">
                 <span>100</span>
                 <span>75</span>
                 <span>50</span>
@@ -1046,34 +1036,38 @@ class SmartWasteApp {
               </div>
             </div>
 
-            <div class="bin-telemetry">
-              <div class="fill-percent-display" style="color: ${statusColor}">${fill}%</div>
-              <div class="telemetry-row">
-                <span class="telemetry-label">Ultrasonic Dist:</span>
-                <span class="telemetry-val">${bin.currentDistanceCm} cm</span>
+            <div class="bin-data">
+              <div class="fill-headline" style="color: ${statusColor}">${fill}%</div>
+              <div class="data-row">
+                <span class="data-label">Sonar Distance</span>
+                <span class="data-value">${bin.currentDistanceCm} cm</span>
               </div>
-              <div class="telemetry-row">
-                <span class="telemetry-label">Bin Height:</span>
-                <span class="telemetry-val">${bin.heightCm} cm</span>
+              <div class="data-row">
+                <span class="data-label">Internal Depth</span>
+                <span class="data-value">${bin.heightCm} cm</span>
               </div>
-              <div class="telemetry-row">
-                <span class="telemetry-label">Alert Threshold:</span>
-                <span class="telemetry-val">&ge; ${bin.alertThresholdPct}%</span>
+              <div class="data-row">
+                <span class="data-label">Trigger Setpoint</span>
+                <span class="data-value">&ge; ${bin.alertThresholdPct}%</span>
               </div>
-              <div class="telemetry-row">
-                <span class="telemetry-label">Staff Contact:</span>
-                <span class="telemetry-val" style="font-size:0.7rem">${bin.cleanerAssigned.split(' ')[0]}</span>
+              <div class="data-row">
+                <span class="data-label">Node Battery</span>
+                <span class="data-value">${bin.battery}</span>
+              </div>
+              <div class="data-row">
+                <span class="data-label">Assigned Operator</span>
+                <span class="data-value" style="font-size:0.75rem">${bin.cleanerAssigned.split(' ')[0]}</span>
               </div>
             </div>
           </div>
 
           ${cooldownBadge}
 
-          <div class="bin-card-footer" style="flex-wrap:wrap;">
-            <button class="btn btn-outline" onclick="window.app.quickTestBin('${bin.id}')">🔬 Test</button>
-            <button class="btn btn-outline" onclick="window.app.openNavigation(${bin.lat}, ${bin.lng})" title="Navigate via Google Maps">🧭 Route</button>
-            <button class="btn btn-outline" onclick="window.app.tagBinWithUserGPS('${bin.id}')" title="Set bin coordinate to current device GPS">📍 Tag GPS</button>
-            <button class="btn btn-primary" onclick="window.app.emptyBin('${bin.id}')">🧹 Empty</button>
+          <div class="bin-actions">
+            <button class="btn btn-secondary btn-xs" onclick="window.app.quickTestBin('${bin.id}')" title="Open calibration bench">Diagnose</button>
+            <button class="btn btn-secondary btn-xs" onclick="window.app.openNavigation(${bin.lat}, ${bin.lng})" title="Open Google Maps turn-by-turn">Directions</button>
+            <button class="btn btn-secondary btn-xs" onclick="window.app.tagBinWithUserGPS('${bin.id}')" title="Recalibrate site GPS coordinates">Set GPS</button>
+            <button class="btn btn-primary btn-xs" onclick="window.app.emptyBin('${bin.id}')">Mark Serviced</button>
           </div>
         </div>
       `;
@@ -1085,7 +1079,7 @@ class SmartWasteApp {
       if (bin.cooldownSecondsRemaining > 0) {
         if (this.simBinSelect && this.simBinSelect.value === bin.id) {
           if (this.calcCooldownStatus) {
-            this.calcCooldownStatus.innerHTML = `<span style="color:#fbbf24">In Cooldown: ${this.formatTime(bin.cooldownSecondsRemaining)} left. Repeated alert BLOCKED.</span>`;
+            this.calcCooldownStatus.innerHTML = `<span style="color:#fbbf24">Active Hysteresis Window: ${this.formatTime(bin.cooldownSecondsRemaining)} remaining. Duplicate SMS suppressed.</span>`;
           }
         }
       }
@@ -1096,7 +1090,7 @@ class SmartWasteApp {
     if (!this.simBinSelect) return;
     const current = this.simBinSelect.value;
     this.simBinSelect.innerHTML = this.bins.map(b => `
-      <option value="${b.id}" ${b.id === current ? 'selected' : ''}>${b.id} - ${b.name}</option>
+      <option value="${b.id}" ${b.id === current ? 'selected' : ''}>${b.id} &mdash; ${b.name}</option>
     `).join("");
 
     if (!current && this.bins.length > 0) {
@@ -1119,10 +1113,9 @@ class SmartWasteApp {
 
     if (criticalBins.length === 0) {
       this.cleanerAlertsList.innerHTML = `
-        <div style="padding: 2.5rem; text-align: center; color: var(--text-muted); background: var(--bg-card); border-radius: 12px; border: 1px dashed var(--border);">
-          <div style="font-size: 2.5rem; margin-bottom: 0.5rem">✨</div>
-          <h3 style="color: #34d399">All Bins Within Normal Fill Limits</h3>
-          <p style="font-size: 0.85rem; margin-top: 0.35rem">No automated cleaning dispatch required right now.</p>
+        <div style="padding: 2.5rem; text-align: center; color: var(--text-muted); background: var(--bg-card); border-radius: var(--radius-md); border: 1px dashed var(--border-subtle);">
+          <h3 style="color: #34d399; font-size: 1.05rem;">All Receptacles Operating Within Capacity</h3>
+          <p style="font-size: 0.8rem; margin-top: 0.35rem; color: var(--text-secondary);">No active dispatch tickets currently queued for field personnel.</p>
         </div>
       `;
       return;
@@ -1133,32 +1126,32 @@ class SmartWasteApp {
       let distanceText = "";
       if (this.userLocation) {
         const d = this.calculateDistanceMeters(this.userLocation.lat, this.userLocation.lng, bin.lat, bin.lng);
-        distanceText = ` &bull; <strong>Distance: ${d < 1000 ? d + 'm' : (d/1000).toFixed(2) + 'km'}</strong>`;
+        distanceText = ` &bull; <strong>Range: ${d < 1000 ? d + ' m' : (d / 1000).toFixed(2) + ' km'}</strong>`;
       }
 
       return `
-        <div class="bin-card critical" style="margin-bottom: 1rem;">
-          <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 0.5rem;">
+        <div class="dispatch-ticket">
+          <div class="ticket-header">
             <div>
-              <div class="badge badge-red">🚨 DISPATCH REQUIRED</div>
-              <h3 style="font-size: 1.1rem; color: #fff; margin-top: 0.4rem;">${bin.name} (${bin.id})</h3>
-              <p style="font-size: 0.8rem; color: #94a3b8; margin-top: 0.15rem;">Location: ${bin.location} &bull; GPS: ${bin.lat.toFixed(5)}° N, ${bin.lng.toFixed(5)}° E ${distanceText}</p>
+              <span class="status-pill red">HIGH PRIORITY DISPATCH</span>
+              <h3 style="font-size: 1rem; color: #fff; margin-top: 0.45rem;">${bin.name} (${bin.id})</h3>
+              <p style="font-size: 0.775rem; color: var(--text-secondary); margin-top: 0.15rem;">Site: ${bin.location} &bull; Coordinates: ${bin.lat.toFixed(4)}°N, ${bin.lng.toFixed(4)}°E ${distanceText}</p>
             </div>
             <div style="text-align: right">
-              <div style="font-size: 1.6rem; font-weight: 800; color: #ef4444">${fill}% FULL</div>
-              <div style="font-size: 0.75rem; color: #fbbf24">Cooldown: ${this.formatTime(bin.cooldownSecondsRemaining)}</div>
+              <div style="font-size: 1.5rem; font-weight: 800; color: #ef4444">${fill}% FULL</div>
+              <div style="font-size: 0.72rem; color: #fbbf24">Debounce: ${this.formatTime(bin.cooldownSecondsRemaining)}</div>
             </div>
           </div>
 
-          <div style="background: #0f172a; border-radius: 8px; padding: 0.85rem; margin: 1rem 0; font-size: 0.8rem; border: 1px solid #334155;">
-            <div style="color: #38bdf8; font-weight: 600; margin-bottom: 0.25rem">📱 Automated SMS/Webhook Payload:</div>
-            <code>"ALERT: Waste Bin [${bin.id}] at [${bin.location}] (GPS: ${bin.lat}, ${bin.lng}) reached ${fill}% capacity. Assigned Cleaner: ${bin.cleanerAssigned}. Please empty immediately."</code>
+          <div class="ticket-payload">
+            <strong>SMS Dispatch Payload:</strong><br>
+            <code>"[DISPATCH ALERT] Receptacle ${bin.id} at ${bin.location} has reached ${fill}% capacity. Assigned operator: ${bin.cleanerAssigned}. Please service immediately."</code>
           </div>
 
-          <div style="display: flex; gap: 0.75rem; justify-content: flex-end; flex-wrap:wrap;">
-            <button class="btn btn-outline" onclick="window.app.openNavigation(${bin.lat}, ${bin.lng})">🧭 Open in Google Maps</button>
-            <button class="btn btn-outline" onclick="window.app.playAlertSound()">🔊 Sound Chime</button>
-            <button class="btn btn-primary" onclick="window.app.emptyBin('${bin.id}')">✅ Confirm Emptied</button>
+          <div style="display: flex; gap: 0.6rem; justify-content: flex-end; flex-wrap: wrap;">
+            <button class="btn btn-secondary btn-xs" onclick="window.app.openNavigation(${bin.lat}, ${bin.lng})">Directions</button>
+            <button class="btn btn-secondary btn-xs" onclick="window.app.playAlertSound()">Sound Alert</button>
+            <button class="btn btn-primary btn-xs" onclick="window.app.emptyBin('${bin.id}')">Confirm Serviced</button>
           </div>
         </div>
       `;
@@ -1168,39 +1161,37 @@ class SmartWasteApp {
   renderLogs() {
     if (!this.logTableBody) return;
     this.logTableBody.innerHTML = this.logs.slice(0, 50).map(log => {
-      let badge = `<span class="badge badge-green">INFO</span>`;
-      if (log.type === "ALERT_SENT") badge = `<span class="badge badge-red">ALERT SENT</span>`;
-      else if (log.type === "COOLDOWN_SKIP") badge = `<span class="badge badge-amber">COOLDOWN BLOCKED</span>`;
-      else if (log.type === "VALIDATION") badge = `<span class="badge badge-purple">CORRECTED</span>`;
-      else if (log.type === "EMPTY_ACTION") badge = `<span class="badge badge-green">EMPTIED</span>`;
-      else if (log.type === "GPS_UPDATE") badge = `<span class="badge badge-purple">GPS TAG</span>`;
+      let badge = `<span class="status-pill green">INFO</span>`;
+      if (log.type === "DISPATCH") badge = `<span class="status-pill red">DISPATCH</span>`;
+      else if (log.type === "HYSTERESIS") badge = `<span class="status-pill amber">DEBOUNCE</span>`;
+      else if (log.type === "FILTER") badge = `<span class="status-pill" style="background:rgba(139,92,246,0.15);color:#c084fc;border:1px solid rgba(139,92,246,0.3)">FILTER</span>`;
+      else if (log.type === "SERVICE") badge = `<span class="status-pill green">SERVICED</span>`;
+      else if (log.type === "CALIBRATION") badge = `<span class="status-pill" style="background:rgba(2,132,199,0.15);color:#38bdf8;border:1px solid rgba(2,132,199,0.3)">CALIBRATE</span>`;
 
       return `
         <tr>
-          <td style="color: var(--text-dim); font-family: monospace;">${log.timestamp}</td>
-          <td><strong>${log.binId}</strong></td>
+          <td style="color: var(--text-muted); font-family: var(--font-mono);">${log.timestamp}</td>
+          <td><strong style="font-family: var(--font-mono);">${log.binId}</strong></td>
           <td>${badge}</td>
-          <td>${log.message}</td>
+          <td style="color: #cbd5e1;">${log.message}</td>
         </tr>
       `;
     }).join("");
   }
 
-  // =====================================================================
-  // DYNAMIC GPS CAMPUS MAP & COLLECTION ROUTE
-  // =====================================================================
+  // Realistic Campus / District Map Rendering
   drawCampusRouteMap() {
     if (!this.canvas || !this.ctx) return;
     const ctx = this.ctx;
-    const w = this.canvas.width = this.canvas.parentElement.clientWidth;
-    const h = this.canvas.height = this.canvas.parentElement.clientHeight || 480;
+    const w = (this.canvas.width = this.canvas.parentElement.clientWidth);
+    const h = (this.canvas.height = this.canvas.parentElement.clientHeight || 480);
 
-    // Background campus grid
-    ctx.fillStyle = "#090d16";
+    // Map background
+    ctx.fillStyle = "#080c14";
     ctx.fillRect(0, 0, w, h);
 
-    // Grid lines
-    ctx.strokeStyle = "rgba(255, 255, 255, 0.03)";
+    // Grid lines / roadways
+    ctx.strokeStyle = "rgba(255, 255, 255, 0.04)";
     ctx.lineWidth = 1;
     for (let x = 0; x < w; x += 40) {
       ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, h); ctx.stroke();
@@ -1209,27 +1200,35 @@ class SmartWasteApp {
       ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(w, y); ctx.stroke();
     }
 
-    // Facility zone boundary
-    ctx.fillStyle = "rgba(2, 132, 199, 0.05)";
-    ctx.strokeStyle = "rgba(2, 132, 199, 0.2)";
-    ctx.beginPath();
-    ctx.roundRect(80, 50, Math.min(w - 120, 500), 370, 16);
-    ctx.fill();
-    ctx.stroke();
+    // Realistic building footprints
+    const buildings = [
+      { x: 90, y: 70, w: 90, h: 70, name: "Block A" },
+      { x: 250, y: 60, w: 90, h: 65, name: "Block B" },
+      { x: 400, y: 130, w: 100, h: 75, name: "Library" },
+      { x: 170, y: 210, w: 95, h: 75, name: "Dining Hall" },
+      { x: 430, y: 270, w: 95, h: 75, name: "Pavilion" },
+      { x: 90, y: 340, w: 90, h: 70, name: "Transit Bay" }
+    ];
 
-    ctx.fillStyle = "rgba(255, 255, 255, 0.25)";
-    ctx.font = "12px sans-serif";
-    ctx.fillText("SMART CAMPUS / FACILITY GPS GRID", 95, 75);
+    buildings.forEach(b => {
+      ctx.fillStyle = "rgba(30, 41, 59, 0.4)";
+      ctx.strokeStyle = "rgba(71, 85, 105, 0.4)";
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.roundRect(b.x, b.y, b.w, b.h, 6);
+      ctx.fill();
+      ctx.stroke();
 
-    // Vehicle Depot Station
-    const defaultDepot = { x: 100, y: 390, name: "Waste Vehicle Depot" };
+      ctx.fillStyle = "rgba(148, 163, 184, 0.6)";
+      ctx.font = "10px sans-serif";
+      ctx.fillText(b.name, b.x + 8, b.y + 16);
+    });
+
+    const defaultDepot = { x: 100, y: 390, name: "Fleet Station" };
     let startPoint = defaultDepot;
 
-    // Determine user/vehicle live position on canvas
     let userCanvasPos = null;
     if (this.userLocation) {
-      // Map user's lat/lng to canvas coordinates
-      // Bins span lat: 12.90675 to 12.90920, lng: 77.56540 to 77.56740
       const minLat = 12.9065, maxLat = 12.9095;
       const minLng = 77.5650, maxLng = 77.5678;
 
@@ -1243,122 +1242,110 @@ class SmartWasteApp {
       startPoint = userCanvasPos;
     }
 
-    // Identify bins needing pickup
     const criticalBins = this.bins.filter(b => {
       const fill = Math.round(((b.heightCm - b.currentDistanceCm) / b.heightCm) * 100);
       return fill >= b.alertThresholdPct;
     });
 
-    // Draw route if any bins are critical
     let totalPathDistance = 0;
     if (criticalBins.length > 0) {
       ctx.strokeStyle = "#ef4444";
-      ctx.lineWidth = 3;
-      ctx.setLineDash([6, 4]);
+      ctx.lineWidth = 2.5;
+      ctx.setLineDash([5, 4]);
 
       ctx.beginPath();
       ctx.moveTo(startPoint.x, startPoint.y);
 
       let prevPoint = startPoint;
-      criticalBins.forEach(bin => {
+      criticalBins.forEach((bin, idx) => {
         ctx.lineTo(bin.x, bin.y);
         const dist = Math.hypot(bin.x - prevPoint.x, bin.y - prevPoint.y);
         totalPathDistance += Math.round(dist * 1.5);
         prevPoint = bin;
       });
 
-      // Return to depot/start
       ctx.lineTo(startPoint.x, startPoint.y);
       totalPathDistance += Math.round(Math.hypot(startPoint.x - prevPoint.x, startPoint.y - prevPoint.y) * 1.5);
       ctx.stroke();
       ctx.setLineDash([]);
     }
 
-    // Draw Bins
+    // Draw Bins / Receptacles
     this.bins.forEach(bin => {
       const fill = Math.round(((bin.heightCm - bin.currentDistanceCm) / bin.heightCm) * 100);
       const isCritical = fill >= bin.alertThresholdPct;
 
       ctx.fillStyle = isCritical ? "#ef4444" : fill >= 60 ? "#f59e0b" : "#10b981";
       ctx.beginPath();
-      ctx.arc(bin.x, bin.y, isCritical ? 14 : 9, 0, Math.PI * 2);
+      ctx.arc(bin.x, bin.y, isCritical ? 11 : 7, 0, Math.PI * 2);
       ctx.fill();
 
       if (isCritical) {
-        ctx.strokeStyle = "rgba(239, 68, 68, 0.4)";
-        ctx.lineWidth = 6;
+        ctx.strokeStyle = "rgba(239, 68, 68, 0.35)";
+        ctx.lineWidth = 5;
         ctx.beginPath();
-        ctx.arc(bin.x, bin.y, 20, 0, Math.PI * 2);
+        ctx.arc(bin.x, bin.y, 17, 0, Math.PI * 2);
         ctx.stroke();
       }
 
       ctx.fillStyle = "#fff";
-      ctx.font = "bold 10px sans-serif";
-      ctx.fillText(`${bin.id}: ${fill}%`, bin.x + 14, bin.y - 2);
-      ctx.fillStyle = "#94a3b8";
-      ctx.font = "9px sans-serif";
-      ctx.fillText(bin.name.split(" ")[0], bin.x + 14, bin.y + 10);
+      ctx.font = "bold 10px monospace";
+      ctx.fillText(`${bin.id}: ${fill}%`, bin.x + 14, bin.y - 1);
     });
 
-    // Draw Depot
+    // Draw Fleet Base Station
     if (!this.userLocation) {
-      ctx.fillStyle = "#38bdf8";
+      ctx.fillStyle = "#0284c7";
       ctx.beginPath();
-      ctx.arc(defaultDepot.x, defaultDepot.y, 10, 0, Math.PI * 2);
+      ctx.arc(defaultDepot.x, defaultDepot.y, 8, 0, Math.PI * 2);
       ctx.fill();
-      ctx.fillStyle = "#fff";
-      ctx.font = "11px sans-serif";
-      ctx.fillText("🚛 Vehicle Depot", defaultDepot.x + 16, defaultDepot.y + 4);
+      ctx.fillStyle = "#94a3b8";
+      ctx.font = "10px sans-serif";
+      ctx.fillText("Fleet Depot", defaultDepot.x + 14, defaultDepot.y + 4);
     }
 
-    // Draw Live GPS User/Vehicle Position
+    // Draw Live GPS Vehicle
     if (userCanvasPos && this.userLocation) {
-      // Accuracy pulse halo
-      ctx.fillStyle = "rgba(56, 189, 248, 0.25)";
+      ctx.fillStyle = "rgba(2, 132, 199, 0.25)";
       ctx.beginPath();
-      ctx.arc(userCanvasPos.x, userCanvasPos.y, 24, 0, Math.PI * 2);
+      ctx.arc(userCanvasPos.x, userCanvasPos.y, 20, 0, Math.PI * 2);
       ctx.fill();
 
       ctx.strokeStyle = "#38bdf8";
-      ctx.lineWidth = 2;
+      ctx.lineWidth = 1.5;
       ctx.stroke();
 
-      // Center Beacon
       ctx.fillStyle = "#0284c7";
       ctx.beginPath();
-      ctx.arc(userCanvasPos.x, userCanvasPos.y, 10, 0, Math.PI * 2);
+      ctx.arc(userCanvasPos.x, userCanvasPos.y, 8, 0, Math.PI * 2);
       ctx.fill();
 
       ctx.fillStyle = "#ffffff";
       ctx.beginPath();
-      ctx.arc(userCanvasPos.x, userCanvasPos.y, 4, 0, Math.PI * 2);
+      ctx.arc(userCanvasPos.x, userCanvasPos.y, 3, 0, Math.PI * 2);
       ctx.fill();
 
-      // Label
-      const tag = this.userLocation.simulated ? "🚛 Live Vehicle GPS" : "📍 You (Live Device GPS)";
+      const tag = this.userLocation.simulated ? "Patrol Vehicle #1" : "Field Unit (GPS)";
       ctx.fillStyle = "#38bdf8";
-      ctx.font = "bold 11px sans-serif";
-      ctx.fillText(tag, userCanvasPos.x + 16, userCanvasPos.y + 4);
+      ctx.font = "bold 10px sans-serif";
+      ctx.fillText(tag, userCanvasPos.x + 14, userCanvasPos.y + 4);
     }
 
-    // Update route summary stats
     const routeBinsCountElem = document.getElementById("routeBinsCount");
     const routeTotalDistElem = document.getElementById("routeTotalDist");
     const routeSavingsElem = document.getElementById("routeSavings");
 
-    if (routeBinsCountElem) routeBinsCountElem.textContent = `${criticalBins.length} Bins`;
-    if (routeTotalDistElem) routeTotalDistElem.textContent = criticalBins.length > 0 ? `${totalPathDistance} meters` : `0 meters (Idle)`;
+    if (routeBinsCountElem) routeBinsCountElem.textContent = `${criticalBins.length} Stops`;
+    if (routeTotalDistElem) routeTotalDistElem.textContent = criticalBins.length > 0 ? `${totalPathDistance} meters` : `0 meters (Base)`;
     if (routeSavingsElem) {
       const benchmark = 1800;
       const saved = criticalBins.length === 0 ? 100 : Math.max(0, Math.round(((benchmark - totalPathDistance) / benchmark) * 100));
-      routeSavingsElem.textContent = `${saved}% Fuel & Trip Reduction`;
+      routeSavingsElem.textContent = `${saved}% Efficiency Gain`;
     }
   }
 
   exportLogs() {
-    const csvRows = [
-      ["Timestamp", "Bin ID", "Event Type", "Details"]
-    ];
+    const csvRows = [["Timestamp", "Node ID", "Event Category", "Transaction Record"]];
     this.logs.forEach(l => {
       csvRows.push([`"${l.timestamp}"`, `"${l.binId}"`, `"${l.type}"`, `"${l.message.replace(/"/g, '""')}"`]);
     });
@@ -1366,14 +1353,13 @@ class SmartWasteApp {
     const encodedUri = encodeURI(csvContent);
     const link = document.createElement("a");
     link.setAttribute("href", encodedUri);
-    link.setAttribute("download", `waste_management_logs_${Date.now()}.csv`);
+    link.setAttribute("download", `ecopulse_audit_trail_${Date.now()}.csv`);
     document.body.appendChild(link);
     link.click();
     link.remove();
   }
 }
 
-// Window init
 window.addEventListener("DOMContentLoaded", () => {
   window.app = new SmartWasteApp();
 });
