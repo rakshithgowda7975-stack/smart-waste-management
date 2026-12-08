@@ -2,21 +2,29 @@
 // Autonomous IoT Ultrasonic Monitoring, Debounce Controller & Route Optimization
 
 const LIVE_BIN_ID = "BIN-101";
+const LIVE_BIN_DISPLAY_NAME = "BIN-101 \u2013 CSE Building";
+const LIVE_BIN_LOCATION = "CSE Building";
 const LIVE_URL = "https://smart-dustbin-demo-default-rtdb.firebaseio.com/bins/bin1.json";
 const LIVE_BIN_HEIGHT_CM = 29.5;
+const LIVE_BIN_FULL_DISTANCE_CM = 4;
+const LIVE_BIN_ALERT_THRESHOLD_PCT = 85;
+const EMPTY_THRESHOLD_PCT = 20;
 const POLL_MS = 3000;
+const CLEARANCE_WAIT_MS = 8000;
+const CLEARANCE_POLL_MS = 1500;
 
 const DEFAULT_BINS = [
   {
     id: "BIN-101",
     nodeId: "ESP32 Prototype",
-    name: "North Academic Wing - Level 1",
-    location: "Building A, North Lobby Corridor",
+    name: LIVE_BIN_DISPLAY_NAME,
+    location: LIVE_BIN_LOCATION,
     lat: 12.90815,
     lng: 77.56582,
     heightCm: LIVE_BIN_HEIGHT_CM,
+    fullDistanceCm: LIVE_BIN_FULL_DISTANCE_CM,
     currentDistanceCm: LIVE_BIN_HEIGHT_CM,
-    alertThresholdPct: 80,
+    alertThresholdPct: LIVE_BIN_ALERT_THRESHOLD_PCT,
     lastAlertTime: null,
     cooldownSecondsRemaining: 0,
     cleanerAssigned: "Ramesh Kumar (+91 98451 23411)",
@@ -143,7 +151,15 @@ class SmartWasteApp {
     this.gpsWatchId = null;
     this.simulatedGPSInterval = null;
     this.isPollingLive = false;
+    this.isVerifyingClearance = false;
     this.liveState = this.createInitialLiveState();
+    this.routeMap = null;
+    this.binMapMarkers = {};
+    this.binMapMarkerKeys = {};
+    this.vehicleMapMarker = null;
+    this.routePolyline = null;
+    this.mapViewMode = "auto";
+    this.hasInitialMapFit = false;
 
     this.initAudio();
     this.initElements();
@@ -162,7 +178,10 @@ class SmartWasteApp {
       lastLogTimeMs: 0,
       lastLoggedFillPct: null,
       gpsFix: false,
-      satellites: 0
+      satellites: 0,
+      lastLiveLat: null,
+      lastLiveLng: null,
+      pendingLiveCenter: false
     };
   }
 
@@ -182,10 +201,15 @@ class SmartWasteApp {
           }
           if (bin.id === LIVE_BIN_ID) {
             bin.heightCm = LIVE_BIN_HEIGHT_CM;
+            bin.fullDistanceCm = LIVE_BIN_FULL_DISTANCE_CM;
+            bin.alertThresholdPct = LIVE_BIN_ALERT_THRESHOLD_PCT;
             bin.nodeId = "ESP32 Prototype";
+            bin.name = LIVE_BIN_DISPLAY_NAME;
+            bin.location = LIVE_BIN_LOCATION;
             if (typeof bin.currentDistanceCm !== "number" || bin.currentDistanceCm < 0 || bin.currentDistanceCm > LIVE_BIN_HEIGHT_CM) {
               bin.currentDistanceCm = LIVE_BIN_HEIGHT_CM;
             }
+            bin.status = this.validateAndCalculate(bin, bin.currentDistanceCm).status;
           }
         });
         localStorage.setItem("ecopulse_bins_v2", JSON.stringify(parsed));
@@ -240,43 +264,74 @@ class SmartWasteApp {
   }
 
   initAudio() {
-    try {
-      const AudioCtx = window.AudioContext || window.webkitAudioContext;
-      this.audioCtx = new AudioCtx();
-    } catch (e) {}
+    this.ensureAudioContext();
   }
 
-  playAlertSound() {
-    if (!this.soundEnabled || !this.audioCtx) return;
+  ensureAudioContext() {
+    if (this.audioCtx) return this.audioCtx;
     try {
-      if (this.audioCtx.state === "suspended") {
-        this.audioCtx.resume();
+      const AudioCtx = window.AudioContext || window.webkitAudioContext;
+      if (!AudioCtx) return null;
+      this.audioCtx = new AudioCtx();
+      return this.audioCtx;
+    } catch (e) {
+      return null;
+    }
+  }
+
+  async unlockAudio() {
+    const ctx = this.ensureAudioContext();
+    if (!ctx) return false;
+    try {
+      if (ctx.state === "suspended") {
+        await ctx.resume();
       }
-      const t = this.audioCtx.currentTime;
+      return ctx.state === "running";
+    } catch (e) {
+      return false;
+    }
+  }
 
-      // Professional dual-tone chime (587Hz -> 880Hz)
-      const osc1 = this.audioCtx.createOscillator();
-      const gain1 = this.audioCtx.createGain();
-      osc1.type = "sine";
-      osc1.frequency.setValueAtTime(587.33, t);
-      gain1.gain.setValueAtTime(0.12, t);
-      gain1.gain.exponentialRampToValueAtTime(0.001, t + 0.25);
-      osc1.connect(gain1);
-      gain1.connect(this.audioCtx.destination);
-      osc1.start(t);
-      osc1.stop(t + 0.25);
+  async playChimeNotes(notes) {
+    if (!this.soundEnabled) return false;
+    const isRunning = await this.unlockAudio();
+    if (!isRunning || !this.audioCtx || this.audioCtx.state !== "running") {
+      return false;
+    }
+    try {
+      const baseTime = this.audioCtx.currentTime;
+      notes.forEach(({ freq, offset, duration, gain }) => {
+        const osc = this.audioCtx.createOscillator();
+        const gainNode = this.audioCtx.createGain();
+        const startAt = baseTime + offset;
+        const endAt = startAt + duration;
 
-      const osc2 = this.audioCtx.createOscillator();
-      const gain2 = this.audioCtx.createGain();
-      osc2.type = "sine";
-      osc2.frequency.setValueAtTime(880.0, t + 0.12);
-      gain2.gain.setValueAtTime(0.15, t + 0.12);
-      gain2.gain.exponentialRampToValueAtTime(0.001, t + 0.45);
-      osc2.connect(gain2);
-      gain2.connect(this.audioCtx.destination);
-      osc2.start(t + 0.12);
-      osc2.stop(t + 0.45);
-    } catch (e) {}
+        osc.type = "sine";
+        osc.frequency.setValueAtTime(freq, startAt);
+        gainNode.gain.setValueAtTime(gain, startAt);
+        gainNode.gain.exponentialRampToValueAtTime(0.001, endAt);
+        osc.connect(gainNode);
+        gainNode.connect(this.audioCtx.destination);
+        osc.start(startAt);
+        osc.stop(endAt);
+      });
+      return true;
+    } catch (e) {
+      return false;
+    }
+  }
+
+  async playTestChime() {
+    return this.playChimeNotes([
+      { freq: 783.99, offset: 0, duration: 0.16, gain: 0.2 }
+    ]);
+  }
+
+  async playAlertSound() {
+    return this.playChimeNotes([
+      { freq: 587.33, offset: 0, duration: 0.28, gain: 0.26 },
+      { freq: 880.0, offset: 0.13, duration: 0.35, gain: 0.3 }
+    ]);
   }
 
   initElements() {
@@ -316,12 +371,13 @@ class SmartWasteApp {
     this.btnToggleGPS = document.getElementById("btnToggleGPS");
     this.btnAcquireGPS = document.getElementById("btnAcquireGPS");
     this.btnSimulateGPS = document.getElementById("btnSimulateGPS");
+    this.btnCenterLiveBin = document.getElementById("btnCenterLiveBin");
+    this.btnFitAllBins = document.getElementById("btnFitAllBins");
     this.gpsPulseDot = document.getElementById("gpsPulseDot");
     this.gpsCoordText = document.getElementById("gpsCoordText");
     this.gpsSubText = document.getElementById("gpsSubText");
 
-    this.canvas = document.getElementById("campusMapCanvas");
-    this.ctx = this.canvas ? this.canvas.getContext("2d") : null;
+    this.mapContainer = document.getElementById("campusRouteMap");
 
     this.logTableBody = document.getElementById("logTableBody");
     this.btnExportLogs = document.getElementById("btnExportLogs");
@@ -339,11 +395,26 @@ class SmartWasteApp {
       });
     });
 
+    const unlockOnGesture = () => {
+      this.unlockAudio().then((running) => {
+        if (running) {
+          window.removeEventListener("pointerdown", unlockOnGesture);
+          window.removeEventListener("keydown", unlockOnGesture);
+        }
+      });
+    };
+    window.addEventListener("pointerdown", unlockOnGesture, { passive: true });
+    window.addEventListener("keydown", unlockOnGesture, { passive: true });
+
     if (this.btnSoundToggle) {
-      this.btnSoundToggle.addEventListener("click", () => {
+      this.btnSoundToggle.addEventListener("click", async () => {
         this.soundEnabled = !this.soundEnabled;
         this.btnSoundToggle.querySelector("span").textContent = this.soundEnabled ? "Audio: On" : "Audio: Muted";
         this.btnSoundToggle.classList.toggle("btn-secondary", true);
+        if (this.soundEnabled) {
+          await this.unlockAudio();
+          await this.playTestChime();
+        }
       });
     }
 
@@ -356,6 +427,15 @@ class SmartWasteApp {
     if (this.btnSimulateGPS) {
       this.btnSimulateGPS.addEventListener("click", () => this.startSimulatedGPS());
     }
+    if (this.btnCenterLiveBin) {
+      this.btnCenterLiveBin.addEventListener("click", () => this.focusLiveBinOnMap());
+    }
+    if (this.btnFitAllBins) {
+      this.btnFitAllBins.addEventListener("click", () => this.fitAllBinsOnMap());
+    }
+    window.addEventListener("resize", () => {
+      if (this.routeMap) this.routeMap.invalidateSize();
+    });
 
     if (this.btnResetDemo) {
       this.btnResetDemo.addEventListener("click", () => {
@@ -365,6 +445,8 @@ class SmartWasteApp {
           this.bins = JSON.parse(JSON.stringify(DEFAULT_BINS));
           this.logs = [];
           this.liveState = this.createInitialLiveState();
+          this.hasInitialMapFit = false;
+          this.mapViewMode = "auto";
           this.addLog("SYSTEM", "SYS-00", "Gateway restored to factory baseline state.");
           this.render();
           this.showToast("System Reinitialized", "All receptacles and calibration registers restored.", "info");
@@ -609,10 +691,7 @@ class SmartWasteApp {
     }
 
     if (this.gpsSubText) {
-      const criticalBins = this.bins.filter(b => {
-        const fill = Math.round(((b.heightCm - b.currentDistanceCm) / b.heightCm) * 100);
-        return fill >= b.alertThresholdPct;
-      });
+      const criticalBins = this.bins.filter(b => this.getBinFillPercent(b) >= b.alertThresholdPct);
 
       if (criticalBins.length > 0) {
         let closestBin = null;
@@ -681,7 +760,12 @@ class SmartWasteApp {
     });
 
     if (tabId === "tabRoute") {
-      this.drawCampusRouteMap();
+      requestAnimationFrame(() => {
+        if (this.ensureRouteMap()) {
+          this.routeMap.invalidateSize();
+        }
+        this.drawCampusRouteMap();
+      });
     }
   }
 
@@ -718,6 +802,19 @@ class SmartWasteApp {
     this.previewCalculation(bin.currentDistanceCm);
   }
 
+  computeFillPercent(bin, distanceCm) {
+    const emptyDist = bin.heightCm;
+    const fullDist = typeof bin.fullDistanceCm === "number" ? bin.fullDistanceCm : 0;
+    const span = emptyDist - fullDist;
+    if (span <= 0) return 0;
+    const rawPct = ((emptyDist - distanceCm) / span) * 100;
+    return Math.max(0, Math.min(100, Math.round(rawPct)));
+  }
+
+  getBinFillPercent(bin) {
+    return this.computeFillPercent(bin, bin.currentDistanceCm);
+  }
+
   validateAndCalculate(bin, rawDistance) {
     let correctedDistance = rawDistance;
     let isValid = true;
@@ -733,8 +830,7 @@ class SmartWasteApp {
       correctionReason = `Reading (${rawDistance} cm) exceeds maximum chamber depth (${bin.heightCm} cm). Clamped to empty baseline.`;
     }
 
-    const fillPercent = ((bin.heightCm - correctedDistance) / bin.heightCm) * 100;
-    const roundedFill = Math.max(0, Math.min(100, Math.round(fillPercent)));
+    const roundedFill = this.computeFillPercent(bin, correctedDistance);
 
     let status = "normal";
     if (roundedFill >= bin.alertThresholdPct) {
@@ -774,7 +870,10 @@ class SmartWasteApp {
     }
 
     if (this.calcFormulaResult) {
-      this.calcFormulaResult.innerHTML = `(${bin.heightCm} - ${result.correctedDistance}) / ${bin.heightCm} &times; 100 = <strong>${result.fillPercent}%</strong>`;
+      const fullDist = typeof bin.fullDistanceCm === "number" ? bin.fullDistanceCm : 0;
+      this.calcFormulaResult.innerHTML = fullDist > 0
+        ? `(${bin.heightCm} - ${result.correctedDistance}) / (${bin.heightCm} - ${fullDist}) &times; 100 = <strong>${result.fillPercent}%</strong>`
+        : `(${bin.heightCm} - ${result.correctedDistance}) / ${bin.heightCm} &times; 100 = <strong>${result.fillPercent}%</strong>`;
     }
 
     const isThresholdHit = result.fillPercent >= bin.alertThresholdPct;
@@ -797,9 +896,10 @@ class SmartWasteApp {
     }
   }
 
-  processSensorReading(binId, rawDistance) {
+  processSensorReading(binId, rawDistance, options = {}) {
     const bin = this.bins.find(b => b.id === binId);
     if (!bin) return;
+    const { suppressAlertNotification = false } = options;
 
     const calc = this.validateAndCalculate(bin, rawDistance);
     bin.currentDistanceCm = calc.correctedDistance;
@@ -845,7 +945,7 @@ class SmartWasteApp {
           `Capacity normalized (${calc.fillPercent}% < ${bin.alertThresholdPct}%). Hysteresis timer reset to zero.`
         );
       }
-    } else {
+    } else if (!suppressAlertNotification) {
       if (bin.cooldownSecondsRemaining > 0) {
         this.addLog(
           "HYSTERESIS",
@@ -893,6 +993,9 @@ class SmartWasteApp {
   }
 
   emptyBin(binId) {
+    if (binId === LIVE_BIN_ID) {
+      return this.verifyBinClearance(binId);
+    }
     const bin = this.bins.find(b => b.id === binId);
     if (!bin) return;
 
@@ -912,6 +1015,216 @@ class SmartWasteApp {
     this.saveBins();
     this.render();
     this.syncSimulatorWithSelectedBin();
+  }
+
+  evaluateUpdatedAt(updatedAt, previousUpdatedAt, nowMs = Date.now()) {
+    const isValid = typeof updatedAt === "number" && Number.isFinite(updatedAt) && updatedAt > 0;
+    if (!isValid) {
+      return {
+        isValid: false,
+        isNewer: false,
+        isEpochMs: false,
+        isFreshReading: false,
+        lastSeenLocalMs: null
+      };
+    }
+
+    const isNewer = updatedAt !== previousUpdatedAt;
+    const isEpochMs = updatedAt > 1700000000000;
+    const isInitialReading = previousUpdatedAt === null;
+    let lastSeenLocalMs = this.liveState.lastSeenLocalMs;
+    let isFreshReading = false;
+
+    if (isEpochMs) {
+      const ageMs = nowMs - updatedAt;
+      if (ageMs >= -60000 && ageMs <= 20000) {
+        lastSeenLocalMs = Math.min(nowMs, updatedAt);
+        isFreshReading = true;
+      } else if (ageMs > 20000) {
+        lastSeenLocalMs = updatedAt;
+      } else {
+        lastSeenLocalMs = null;
+      }
+    } else if (isInitialReading) {
+      lastSeenLocalMs = null;
+    } else if (isNewer) {
+      lastSeenLocalMs = nowMs;
+      isFreshReading = true;
+    }
+
+    return { isValid, isNewer, isEpochMs, isFreshReading, lastSeenLocalMs };
+  }
+
+  applyLiveGpsData(liveBin, data) {
+    const hasValidFix =
+      Boolean(data.gpsFix) &&
+      typeof data.lat === "number" &&
+      typeof data.lng === "number" &&
+      data.lat !== 0 &&
+      data.lng !== 0;
+
+    this.liveState.gpsFix = hasValidFix;
+    this.liveState.satellites = typeof data.satellites === "number" ? data.satellites : 0;
+
+    if (hasValidFix) {
+      const coordsChanged =
+        this.liveState.lastLiveLat !== data.lat ||
+        this.liveState.lastLiveLng !== data.lng;
+      liveBin.lat = data.lat;
+      liveBin.lng = data.lng;
+      this.liveState.lastLiveLat = data.lat;
+      this.liveState.lastLiveLng = data.lng;
+      if (coordsChanged) {
+        this.liveState.pendingLiveCenter = true;
+      }
+    }
+  }
+
+  async fetchLiveFirebasePayload() {
+    const response = await fetch(LIVE_URL, { cache: "no-store" });
+    if (!response.ok) {
+      throw new Error(`HTTP ${response.status}`);
+    }
+    const data = await response.json();
+    if (!data || typeof data !== "object") {
+      return null;
+    }
+    return data;
+  }
+
+  async verifyBinClearance(binId) {
+    if (binId !== LIVE_BIN_ID) {
+      return this.emptyBin(binId);
+    }
+    if (this.isVerifyingClearance) return;
+
+    const liveBin = this.bins.find(b => b.id === LIVE_BIN_ID);
+    if (!liveBin) return;
+
+    liveBin.heightCm = LIVE_BIN_HEIGHT_CM;
+    liveBin.fullDistanceCm = LIVE_BIN_FULL_DISTANCE_CM;
+    liveBin.alertThresholdPct = LIVE_BIN_ALERT_THRESHOLD_PCT;
+    this.isVerifyingClearance = true;
+    this.renderBinsGrid();
+    this.renderCleanerAlerts();
+
+    const requestStartMs = Date.now();
+    let referenceUpdatedAt = null;
+    let hasAnchoredReference = false;
+    const deadlineMs = requestStartMs + CLEARANCE_WAIT_MS;
+    let lastRejectionReason = "Sensor reading is stale or BIN-101 is offline. Waiting for a fresh ESP32 reading failed.";
+
+    try {
+      while (true) {
+        let data = null;
+        try {
+          data = await this.fetchLiveFirebasePayload();
+        } catch (err) {
+          this.liveState.fetchFailed = true;
+          lastRejectionReason = "Unable to reach Firebase to verify BIN-101 sensor reading.";
+          if (Date.now() < deadlineMs) {
+            await new Promise(resolve => setTimeout(resolve, Math.min(CLEARANCE_POLL_MS, deadlineMs - Date.now())));
+            continue;
+          }
+          break;
+        }
+
+        if (!data) {
+          this.liveState.fetchFailed = true;
+          lastRejectionReason = "Invalid telemetry payload received from Firebase.";
+          if (Date.now() < deadlineMs) {
+            await new Promise(resolve => setTimeout(resolve, Math.min(CLEARANCE_POLL_MS, deadlineMs - Date.now())));
+            continue;
+          }
+          break;
+        }
+
+        this.liveState.fetchFailed = false;
+        const nowMs = Date.now();
+        const tsEval = this.evaluateUpdatedAt(
+          data.updatedAt,
+          hasAnchoredReference ? referenceUpdatedAt : this.liveState.lastUpdatedAt,
+          nowMs
+        );
+        const hasValidDistance = typeof data.distanceCm === "number" && Number.isFinite(data.distanceCm);
+
+        if (!tsEval.isValid || !hasValidDistance) {
+          lastRejectionReason = "Firebase telemetry is missing a valid distance or timestamp.";
+          if (nowMs < deadlineMs) {
+            await new Promise(resolve => setTimeout(resolve, Math.min(CLEARANCE_POLL_MS, deadlineMs - Date.now())));
+            continue;
+          }
+          break;
+        }
+
+        // Update displayed reading only when valid and newer than what is currently stored
+        if (data.updatedAt !== this.liveState.lastUpdatedAt) {
+          const storeEval = this.evaluateUpdatedAt(data.updatedAt, this.liveState.lastUpdatedAt, nowMs);
+          this.liveState.lastUpdatedAt = data.updatedAt;
+          this.liveState.lastSeenLocalMs = storeEval.lastSeenLocalMs;
+          this.applyLiveGpsData(liveBin, data);
+
+          const updatedCalc = this.validateAndCalculate(liveBin, data.distanceCm);
+          liveBin.currentDistanceCm = updatedCalc.correctedDistance;
+          liveBin.status = updatedCalc.status;
+          this.saveBins();
+        }
+
+        let isAcceptedFreshUpdate = false;
+        if (!hasAnchoredReference) {
+          if (tsEval.isEpochMs && tsEval.isFreshReading && data.updatedAt > requestStartMs) {
+            isAcceptedFreshUpdate = true;
+          } else {
+            referenceUpdatedAt = data.updatedAt;
+            hasAnchoredReference = true;
+          }
+        } else if (tsEval.isFreshReading && data.updatedAt > referenceUpdatedAt) {
+          isAcceptedFreshUpdate = true;
+        }
+
+        if (isAcceptedFreshUpdate) {
+          const calc = this.validateAndCalculate(liveBin, data.distanceCm);
+          if (calc.fillPercent <= EMPTY_THRESHOLD_PCT) {
+            liveBin.currentDistanceCm = calc.correctedDistance;
+            liveBin.status = calc.status;
+            liveBin.cooldownSecondsRemaining = 0;
+            liveBin.lastAlertTime = null;
+            liveBin.lastService = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+
+            this.addLog(
+              "SERVICE",
+              liveBin.id,
+              `Clearance confirmed by live sensor (${calc.correctedDistance} cm, ${calc.fillPercent}% fill). Hysteresis timer cleared.`
+            );
+            this.showToast(
+              "Clearance Confirmed",
+              `${liveBin.id} verified empty by live sensor (${calc.fillPercent}% fill).`,
+              "success"
+            );
+            this.saveBins();
+          } else {
+            this.showToast(
+              "Not cleared yet",
+              `${liveBin.id} still reads ${calc.fillPercent}% full (${calc.correctedDistance} cm). Empty below ${EMPTY_THRESHOLD_PCT}% and retry.`,
+              "warning"
+            );
+          }
+          return;
+        }
+
+        lastRejectionReason = "No fresh post-service reading received from BIN-101 (sensor offline or reading is stale).";
+        if (nowMs >= deadlineMs) {
+          break;
+        }
+        await new Promise(resolve => setTimeout(resolve, Math.min(CLEARANCE_POLL_MS, deadlineMs - Date.now())));
+      }
+
+      this.showToast("Not cleared yet", lastRejectionReason, "warning");
+    } finally {
+      this.isVerifyingClearance = false;
+      this.render();
+      this.syncSimulatorWithSelectedBin();
+    }
   }
 
   startCooldownInterval() {
@@ -945,7 +1258,9 @@ class SmartWasteApp {
   checkLiveStatusTimeout() {
     const currentlyLive = this.isLiveNodeOnline();
     if (this.liveState.lastRenderedIsLive !== currentlyLive) {
+      this.liveState.lastRenderedIsLive = currentlyLive;
       this.renderBinsGrid();
+      this.drawCampusRouteMap();
     }
   }
 
@@ -955,15 +1270,11 @@ class SmartWasteApp {
   }
 
   async pollLiveBin() {
-    if (this.isPollingLive) return;
+    if (this.isPollingLive || this.isVerifyingClearance) return;
     this.isPollingLive = true;
     try {
-      const response = await fetch(LIVE_URL, { cache: "no-store" });
-      if (!response.ok) {
-        throw new Error(`HTTP ${response.status}`);
-      }
-      const data = await response.json();
-      if (!data || typeof data !== "object") {
+      const data = await this.fetchLiveFirebasePayload();
+      if (!data) {
         this.liveState.fetchFailed = true;
         this.checkLiveStatusTimeout();
         return;
@@ -972,29 +1283,21 @@ class SmartWasteApp {
       this.liveState.fetchFailed = false;
       const liveBin = this.bins.find(b => b.id === LIVE_BIN_ID);
       if (!liveBin) return;
+      liveBin.heightCm = LIVE_BIN_HEIGHT_CM;
+      liveBin.fullDistanceCm = LIVE_BIN_FULL_DISTANCE_CM;
+      liveBin.alertThresholdPct = LIVE_BIN_ALERT_THRESHOLD_PCT;
 
       const updatedAt = data.updatedAt;
-      if (updatedAt !== undefined && updatedAt !== null && updatedAt !== this.liveState.lastUpdatedAt) {
+      const tsEval = this.evaluateUpdatedAt(updatedAt, this.liveState.lastUpdatedAt, Date.now());
+      if (tsEval.isValid && tsEval.isNewer) {
         this.liveState.lastUpdatedAt = updatedAt;
-        this.liveState.lastSeenLocalMs = Date.now();
-
-        const hasValidFix =
-          Boolean(data.gpsFix) &&
-          typeof data.lat === "number" &&
-          typeof data.lng === "number" &&
-          data.lat !== 0 &&
-          data.lng !== 0;
-
-        this.liveState.gpsFix = hasValidFix;
-        this.liveState.satellites = typeof data.satellites === "number" ? data.satellites : 0;
-
-        if (hasValidFix) {
-          liveBin.lat = data.lat;
-          liveBin.lng = data.lng;
-        }
+        this.liveState.lastSeenLocalMs = tsEval.lastSeenLocalMs;
+        this.applyLiveGpsData(liveBin, data);
 
         if (typeof data.distanceCm === "number" && !Number.isNaN(data.distanceCm)) {
-          this.processSensorReading(LIVE_BIN_ID, data.distanceCm);
+          this.processSensorReading(LIVE_BIN_ID, data.distanceCm, {
+            suppressAlertNotification: !tsEval.isFreshReading
+          });
         } else {
           this.saveBins();
           this.render();
@@ -1083,7 +1386,7 @@ class SmartWasteApp {
     let totalFill = 0;
 
     this.bins.forEach(bin => {
-      const fill = Math.round(((bin.heightCm - bin.currentDistanceCm) / bin.heightCm) * 100);
+      const fill = this.getBinFillPercent(bin);
       totalFill += fill;
       if (fill >= bin.alertThresholdPct) criticalCount++;
     });
@@ -1110,10 +1413,12 @@ class SmartWasteApp {
 
   renderBinsGrid() {
     if (!this.binsGrid) return;
+    const isLiveOnline = this.isLiveNodeOnline();
+    this.liveState.lastRenderedIsLive = isLiveOnline;
     const filter = this.filterStatus ? this.filterStatus.value : "all";
 
     const filtered = this.bins.filter(bin => {
-      const fill = Math.round(((bin.heightCm - bin.currentDistanceCm) / bin.heightCm) * 100);
+      const fill = this.getBinFillPercent(bin);
       if (filter === "critical") return fill >= bin.alertThresholdPct;
       if (filter === "warning") return fill >= 60 && fill < bin.alertThresholdPct;
       if (filter === "normal") return fill < 60;
@@ -1121,7 +1426,7 @@ class SmartWasteApp {
     });
 
     this.binsGrid.innerHTML = filtered.map(bin => {
-      const fill = Math.max(0, Math.min(100, Math.round(((bin.heightCm - bin.currentDistanceCm) / bin.heightCm) * 100)));
+      const fill = this.getBinFillPercent(bin);
       let statusColor = "#10b981";
       let badgeClass = "green";
       let statusLabel = "Nominal";
@@ -1153,9 +1458,7 @@ class SmartWasteApp {
       let liveStatusBadge = "";
       let gpsStatusChip = "";
       if (isLiveBin) {
-        const isOnline = this.isLiveNodeOnline();
-        this.liveState.lastRenderedIsLive = isOnline;
-        if (isOnline) {
+        if (isLiveOnline) {
           liveStatusBadge = `<span class="status-pill green live-badge"><span class="live-dot"></span>LIVE</span>`;
         } else {
           const lastSeenText = this.liveState.lastSeenLocalMs
@@ -1215,7 +1518,7 @@ class SmartWasteApp {
               </div>
               <div class="data-row">
                 <span class="data-label">Internal Depth</span>
-                <span class="data-value">${bin.heightCm} cm</span>
+                <span class="data-value">${bin.fullDistanceCm ? `${bin.heightCm} cm (Full: ${bin.fullDistanceCm} cm)` : `${bin.heightCm} cm`}</span>
               </div>
               <div class="data-row">
                 <span class="data-label">Trigger Setpoint</span>
@@ -1238,7 +1541,7 @@ class SmartWasteApp {
             <button class="btn btn-secondary btn-xs" onclick="window.app.quickTestBin('${bin.id}')" title="Open calibration bench">Diagnose</button>
             <button class="btn btn-secondary btn-xs" onclick="window.app.openNavigation(${bin.lat}, ${bin.lng})" title="Open Google Maps turn-by-turn">Directions</button>
             <button class="btn btn-secondary btn-xs" onclick="window.app.tagBinWithUserGPS('${bin.id}')" title="Recalibrate site GPS coordinates">Set GPS</button>
-            <button class="btn btn-primary btn-xs" onclick="window.app.emptyBin('${bin.id}')">Mark Serviced</button>
+            <button class="btn btn-primary btn-xs" ${isLiveBin && this.isVerifyingClearance ? "disabled" : ""} onclick="window.app.${isLiveBin ? "verifyBinClearance" : "emptyBin"}('${bin.id}')">${isLiveBin && this.isVerifyingClearance ? "Verifying..." : "Mark Serviced"}</button>
           </div>
         </div>
       `;
@@ -1261,7 +1564,7 @@ class SmartWasteApp {
     if (!this.simBinSelect) return;
     const current = this.simBinSelect.value;
     this.simBinSelect.innerHTML = this.bins.map(b => `
-      <option value="${b.id}" ${b.id === current ? 'selected' : ''}>${b.id} &mdash; ${b.name}</option>
+      <option value="${b.id}" ${b.id === current ? 'selected' : ''}>${b.id === LIVE_BIN_ID ? b.name : `${b.id} &mdash; ${b.name}`}</option>
     `).join("");
 
     if (!current && this.bins.length > 0) {
@@ -1277,10 +1580,7 @@ class SmartWasteApp {
 
   renderCleanerAlerts() {
     if (!this.cleanerAlertsList) return;
-    const criticalBins = this.bins.filter(b => {
-      const fill = Math.round(((b.heightCm - b.currentDistanceCm) / b.heightCm) * 100);
-      return fill >= b.alertThresholdPct;
-    });
+    const criticalBins = this.bins.filter(b => this.getBinFillPercent(b) >= b.alertThresholdPct);
 
     if (criticalBins.length === 0) {
       this.cleanerAlertsList.innerHTML = `
@@ -1293,7 +1593,7 @@ class SmartWasteApp {
     }
 
     this.cleanerAlertsList.innerHTML = criticalBins.map(bin => {
-      const fill = Math.round(((bin.heightCm - bin.currentDistanceCm) / bin.heightCm) * 100);
+      const fill = this.getBinFillPercent(bin);
       let distanceText = "";
       if (this.userLocation) {
         const d = this.calculateDistanceMeters(this.userLocation.lat, this.userLocation.lng, bin.lat, bin.lng);
@@ -1305,7 +1605,7 @@ class SmartWasteApp {
           <div class="ticket-header">
             <div>
               <span class="status-pill red">HIGH PRIORITY DISPATCH</span>
-              <h3 style="font-size: 1rem; color: #fff; margin-top: 0.45rem;">${bin.name} (${bin.id})</h3>
+              <h3 style="font-size: 1rem; color: #fff; margin-top: 0.45rem;">${bin.id === LIVE_BIN_ID ? bin.name : `${bin.name} (${bin.id})`}</h3>
               <p style="font-size: 0.775rem; color: var(--text-secondary); margin-top: 0.15rem;">Site: ${bin.location} &bull; Coordinates: ${bin.lat.toFixed(4)}°N, ${bin.lng.toFixed(4)}°E ${distanceText}</p>
             </div>
             <div style="text-align: right">
@@ -1322,7 +1622,7 @@ class SmartWasteApp {
           <div style="display: flex; gap: 0.6rem; justify-content: flex-end; flex-wrap: wrap;">
             <button class="btn btn-secondary btn-xs" onclick="window.app.openNavigation(${bin.lat}, ${bin.lng})">Directions</button>
             <button class="btn btn-secondary btn-xs" onclick="window.app.playAlertSound()">Sound Alert</button>
-            <button class="btn btn-primary btn-xs" onclick="window.app.emptyBin('${bin.id}')">Confirm Serviced</button>
+            <button class="btn btn-primary btn-xs" ${bin.id === LIVE_BIN_ID && this.isVerifyingClearance ? "disabled" : ""} onclick="window.app.${bin.id === LIVE_BIN_ID ? "verifyBinClearance" : "emptyBin"}('${bin.id}')">${bin.id === LIVE_BIN_ID && this.isVerifyingClearance ? "Verifying..." : "Confirm Serviced"}</button>
           </div>
         </div>
       `;
@@ -1350,156 +1650,150 @@ class SmartWasteApp {
     }).join("");
   }
 
-  // Realistic Campus / District Map Rendering
-  drawCampusRouteMap() {
-    if (!this.canvas || !this.ctx) return;
-    const ctx = this.ctx;
-    const w = (this.canvas.width = this.canvas.parentElement.clientWidth);
-    const h = (this.canvas.height = this.canvas.parentElement.clientHeight || 480);
-
-    // Map background
-    ctx.fillStyle = "#080c14";
-    ctx.fillRect(0, 0, w, h);
-
-    // Grid lines / roadways
-    ctx.strokeStyle = "rgba(255, 255, 255, 0.04)";
-    ctx.lineWidth = 1;
-    for (let x = 0; x < w; x += 40) {
-      ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, h); ctx.stroke();
+  ensureRouteMap() {
+    if (!this.mapContainer) return false;
+    if (typeof L === "undefined") {
+      if (!this.mapContainer.querySelector(".map-offline-fallback")) {
+        this.mapContainer.innerHTML = `<div class="map-offline-fallback">Map tiles unavailable (Leaflet could not load). Route calculations remain active below.</div>`;
+      }
+      return false;
     }
-    for (let y = 0; y < h; y += 40) {
-      ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(w, y); ctx.stroke();
-    }
+    if (this.routeMap) return true;
+    if (!this.isRouteTabVisible()) return false;
+    if (this.mapContainer.clientWidth <= 0 || this.mapContainer.clientHeight <= 0) return false;
 
-    // Realistic building footprints
-    const buildings = [
-      { x: 90, y: 70, w: 90, h: 70, name: "Block A" },
-      { x: 250, y: 60, w: 90, h: 65, name: "Block B" },
-      { x: 400, y: 130, w: 100, h: 75, name: "Library" },
-      { x: 170, y: 210, w: 95, h: 75, name: "Dining Hall" },
-      { x: 430, y: 270, w: 95, h: 75, name: "Pavilion" },
-      { x: 90, y: 340, w: 90, h: 70, name: "Transit Bay" }
-    ];
+    const liveBin = this.bins.find(b => b.id === LIVE_BIN_ID) || this.bins[0];
+    this.routeMap = L.map(this.mapContainer, {
+      zoomControl: true,
+      attributionControl: true
+    }).setView([liveBin.lat, liveBin.lng], 16);
 
-    buildings.forEach(b => {
-      ctx.fillStyle = "rgba(30, 41, 59, 0.4)";
-      ctx.strokeStyle = "rgba(71, 85, 105, 0.4)";
-      ctx.lineWidth = 1;
-      ctx.beginPath();
-      ctx.roundRect(b.x, b.y, b.w, b.h, 6);
-      ctx.fill();
-      ctx.stroke();
+    L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {
+      maxZoom: 19,
+      attribution: "&copy; OpenStreetMap contributors"
+    }).addTo(this.routeMap);
 
-      ctx.fillStyle = "rgba(148, 163, 184, 0.6)";
-      ctx.font = "10px sans-serif";
-      ctx.fillText(b.name, b.x + 8, b.y + 16);
+    this.routeMap.on("dragstart", () => {
+      this.mapViewMode = "manual";
     });
 
-    const defaultDepot = { x: 100, y: 390, name: "Fleet Station" };
-    let startPoint = defaultDepot;
+    return true;
+  }
 
-    let userCanvasPos = null;
+  isRouteTabVisible() {
+    const tabRoute = document.getElementById("tabRoute");
+    return Boolean(tabRoute && tabRoute.classList.contains("active"));
+  }
+
+  focusLiveBinOnMap() {
+    const liveBin = this.bins.find(b => b.id === LIVE_BIN_ID);
+    if (!liveBin || !this.ensureRouteMap()) return;
+    this.mapViewMode = "live";
+    this.liveState.pendingLiveCenter = false;
+    this.routeMap.setView([liveBin.lat, liveBin.lng], Math.max(this.routeMap.getZoom() || 16, 16), { animate: true });
+    const marker = this.binMapMarkers[liveBin.id];
+    if (marker) marker.openPopup();
+  }
+
+  fitAllBinsOnMap() {
+    if (!this.ensureRouteMap()) return;
+    this.mapViewMode = "all";
+    const points = this.bins.map(b => [b.lat, b.lng]);
     if (this.userLocation) {
-      const minLat = 12.9065, maxLat = 12.9095;
-      const minLng = 77.5650, maxLng = 77.5678;
+      points.push([this.userLocation.lat, this.userLocation.lng]);
+    } else {
+      points.push([12.90680, 77.56545]);
+    }
+    this.routeMap.fitBounds(L.latLngBounds(points), { padding: [45, 45], maxZoom: 17 });
+  }
 
-      const normX = Math.max(0, Math.min(1, (this.userLocation.lng - minLng) / (maxLng - minLng)));
-      const normY = Math.max(0, Math.min(1, (maxLat - this.userLocation.lat) / (maxLat - minLat)));
+  applyMapAutoView() {
+    if (!this.routeMap || !this.isRouteTabVisible()) return;
+    this.routeMap.invalidateSize(false);
+    const size = this.routeMap.getSize();
+    if (!size || size.x <= 0 || size.y <= 0) return;
 
-      userCanvasPos = {
-        x: Math.round(90 + normX * (Math.min(w - 140, 480) - 20)),
-        y: Math.round(80 + normY * 320)
-      };
-      startPoint = userCanvasPos;
+    const liveBin = this.bins.find(b => b.id === LIVE_BIN_ID);
+
+    if (!this.hasInitialMapFit) {
+      if (liveBin && this.liveState.gpsFix) {
+        const refBin = this.bins.find(b => b.id !== LIVE_BIN_ID);
+        const farFromCampus = refBin
+          ? this.calculateDistanceMeters(liveBin.lat, liveBin.lng, refBin.lat, refBin.lng) > 1500
+          : false;
+        if (farFromCampus) {
+          this.liveState.pendingLiveCenter = false;
+          this.routeMap.setView([liveBin.lat, liveBin.lng], 16);
+          this.hasInitialMapFit = true;
+          return;
+        }
+      }
+      this.fitAllBinsOnMap();
+      this.mapViewMode = "auto";
+      this.hasInitialMapFit = true;
+      return;
     }
 
-    const criticalBins = this.bins.filter(b => {
-      const fill = Math.round(((b.heightCm - b.currentDistanceCm) / b.heightCm) * 100);
-      return fill >= b.alertThresholdPct;
+    if (this.liveState.pendingLiveCenter && liveBin && this.mapViewMode !== "all" && this.mapViewMode !== "manual") {
+      this.liveState.pendingLiveCenter = false;
+      const targetZoom = Math.max(this.routeMap.getZoom() || 16, 16);
+      this.routeMap.setView([liveBin.lat, liveBin.lng], targetZoom, { animate: true });
+    }
+  }
+
+  createBinMapIcon(color, size, pinClasses) {
+    return L.divIcon({
+      className: "bin-map-marker-wrap",
+      html: `<div class="${pinClasses}" style="background:${color};"></div>`,
+      iconSize: [size, size],
+      iconAnchor: [size / 2, size / 2]
     });
+  }
+
+  buildBinPopupHtml(bin, fill, isLiveBin) {
+    const coordPrecision = isLiveBin && this.liveState.gpsFix ? 5 : 4;
+    const gpsMeta = isLiveBin
+      ? this.liveState.gpsFix
+        ? `Live GPS Fix (${this.liveState.satellites} sats)`
+        : "No GPS Fix (last/default coords)"
+      : "Static Campus Node";
+    const navUrl = `https://www.google.com/maps/dir/?api=1&destination=${bin.lat},${bin.lng}`;
+
+    const popupTitle = isLiveBin ? `${bin.name} &bull; ${fill}% Full` : `${bin.id} &bull; ${fill}% Full`;
+    const popupMeta = isLiveBin ? `${bin.location}<br>${gpsMeta}` : `${bin.name}<br>${bin.location}<br>${gpsMeta}`;
+
+    return `
+      <div class="map-popup">
+        <div class="map-popup-title">${popupTitle}</div>
+        <div class="map-popup-meta">${popupMeta}</div>
+        <div class="map-popup-coords">${bin.lat.toFixed(coordPrecision)}&deg;N, ${bin.lng.toFixed(coordPrecision)}&deg;E</div>
+        <a href="${navUrl}" target="_blank" rel="noopener noreferrer" class="btn btn-secondary btn-xs" style="text-decoration:none;">Directions</a>
+      </div>
+    `;
+  }
+
+  // Real Geographical Map Rendering (Leaflet + OpenStreetMap)
+  drawCampusRouteMap() {
+    const defaultDepot = { lat: 12.90680, lng: 77.56545, name: "Fleet Depot" };
+    const startLatLng = this.userLocation
+      ? [this.userLocation.lat, this.userLocation.lng]
+      : [defaultDepot.lat, defaultDepot.lng];
+
+    const criticalBins = this.bins.filter(b => this.getBinFillPercent(b) >= b.alertThresholdPct);
 
     let totalPathDistance = 0;
+    const routeLatLngs = [];
     if (criticalBins.length > 0) {
-      ctx.strokeStyle = "#ef4444";
-      ctx.lineWidth = 2.5;
-      ctx.setLineDash([5, 4]);
-
-      ctx.beginPath();
-      ctx.moveTo(startPoint.x, startPoint.y);
-
-      let prevPoint = startPoint;
-      criticalBins.forEach((bin, idx) => {
-        ctx.lineTo(bin.x, bin.y);
-        const dist = Math.hypot(bin.x - prevPoint.x, bin.y - prevPoint.y);
-        totalPathDistance += Math.round(dist * 1.5);
-        prevPoint = bin;
+      routeLatLngs.push(startLatLng);
+      let prevLatLng = startLatLng;
+      criticalBins.forEach(bin => {
+        const nextLatLng = [bin.lat, bin.lng];
+        routeLatLngs.push(nextLatLng);
+        totalPathDistance += this.calculateDistanceMeters(prevLatLng[0], prevLatLng[1], nextLatLng[0], nextLatLng[1]);
+        prevLatLng = nextLatLng;
       });
-
-      ctx.lineTo(startPoint.x, startPoint.y);
-      totalPathDistance += Math.round(Math.hypot(startPoint.x - prevPoint.x, startPoint.y - prevPoint.y) * 1.5);
-      ctx.stroke();
-      ctx.setLineDash([]);
-    }
-
-    // Draw Bins / Receptacles
-    this.bins.forEach(bin => {
-      const fill = Math.round(((bin.heightCm - bin.currentDistanceCm) / bin.heightCm) * 100);
-      const isCritical = fill >= bin.alertThresholdPct;
-
-      ctx.fillStyle = isCritical ? "#ef4444" : fill >= 60 ? "#f59e0b" : "#10b981";
-      ctx.beginPath();
-      ctx.arc(bin.x, bin.y, isCritical ? 11 : 7, 0, Math.PI * 2);
-      ctx.fill();
-
-      if (isCritical) {
-        ctx.strokeStyle = "rgba(239, 68, 68, 0.35)";
-        ctx.lineWidth = 5;
-        ctx.beginPath();
-        ctx.arc(bin.x, bin.y, 17, 0, Math.PI * 2);
-        ctx.stroke();
-      }
-
-      ctx.fillStyle = "#fff";
-      ctx.font = "bold 10px monospace";
-      ctx.fillText(`${bin.id}: ${fill}%`, bin.x + 14, bin.y - 1);
-    });
-
-    // Draw Fleet Base Station
-    if (!this.userLocation) {
-      ctx.fillStyle = "#0284c7";
-      ctx.beginPath();
-      ctx.arc(defaultDepot.x, defaultDepot.y, 8, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.fillStyle = "#94a3b8";
-      ctx.font = "10px sans-serif";
-      ctx.fillText("Fleet Depot", defaultDepot.x + 14, defaultDepot.y + 4);
-    }
-
-    // Draw Live GPS Vehicle
-    if (userCanvasPos && this.userLocation) {
-      ctx.fillStyle = "rgba(2, 132, 199, 0.25)";
-      ctx.beginPath();
-      ctx.arc(userCanvasPos.x, userCanvasPos.y, 20, 0, Math.PI * 2);
-      ctx.fill();
-
-      ctx.strokeStyle = "#38bdf8";
-      ctx.lineWidth = 1.5;
-      ctx.stroke();
-
-      ctx.fillStyle = "#0284c7";
-      ctx.beginPath();
-      ctx.arc(userCanvasPos.x, userCanvasPos.y, 8, 0, Math.PI * 2);
-      ctx.fill();
-
-      ctx.fillStyle = "#ffffff";
-      ctx.beginPath();
-      ctx.arc(userCanvasPos.x, userCanvasPos.y, 3, 0, Math.PI * 2);
-      ctx.fill();
-
-      const tag = this.userLocation.simulated ? "Patrol Vehicle #1" : "Field Unit (GPS)";
-      ctx.fillStyle = "#38bdf8";
-      ctx.font = "bold 10px sans-serif";
-      ctx.fillText(tag, userCanvasPos.x + 14, userCanvasPos.y + 4);
+      routeLatLngs.push(startLatLng);
+      totalPathDistance += this.calculateDistanceMeters(prevLatLng[0], prevLatLng[1], startLatLng[0], startLatLng[1]);
     }
 
     const routeBinsCountElem = document.getElementById("routeBinsCount");
@@ -1513,6 +1807,95 @@ class SmartWasteApp {
       const saved = criticalBins.length === 0 ? 100 : Math.max(0, Math.round(((benchmark - totalPathDistance) / benchmark) * 100));
       routeSavingsElem.textContent = `${saved}% Efficiency Gain`;
     }
+
+    if (!this.ensureRouteMap()) return;
+
+    // Update or create route polyline
+    if (this.routePolyline) {
+      this.routePolyline.setLatLngs(routeLatLngs);
+    } else {
+      this.routePolyline = L.polyline(routeLatLngs, {
+        color: "#ef4444",
+        weight: 3,
+        dashArray: "6 6",
+        opacity: 0.9
+      }).addTo(this.routeMap);
+    }
+
+    // Update or create bin markers using real lat/lng
+    this.bins.forEach(bin => {
+      const fill = this.getBinFillPercent(bin);
+      const isCritical = fill >= bin.alertThresholdPct;
+      const isLiveBin = bin.id === LIVE_BIN_ID;
+      const color = isCritical ? "#ef4444" : fill >= 60 ? "#f59e0b" : "#10b981";
+      const size = isCritical ? 22 : 18;
+      const pinClasses = [
+        "bin-map-pin",
+        isCritical ? "is-critical" : "",
+        isLiveBin && this.isLiveNodeOnline() ? "is-live-bin" : ""
+      ].filter(Boolean).join(" ");
+
+      const iconKey = `${color}|${size}|${pinClasses}`;
+      const labelText = isLiveBin
+        ? (this.liveState.gpsFix ? `${bin.name}: ${fill}% (LIVE GPS)` : `${bin.name}: ${fill}%`)
+        : `${bin.id}: ${fill}%`;
+      const popupHtml = this.buildBinPopupHtml(bin, fill, isLiveBin);
+
+      let marker = this.binMapMarkers[bin.id];
+      if (!marker) {
+        const icon = this.createBinMapIcon(color, size, pinClasses);
+        marker = L.marker([bin.lat, bin.lng], { icon })
+          .addTo(this.routeMap)
+          .bindTooltip(labelText, {
+            permanent: true,
+            direction: "right",
+            offset: [12, 0],
+            className: "bin-map-label"
+          })
+          .bindPopup(popupHtml);
+        this.binMapMarkers[bin.id] = marker;
+        this.binMapMarkerKeys[bin.id] = iconKey;
+      } else {
+        marker.setLatLng([bin.lat, bin.lng]);
+        if (this.binMapMarkerKeys[bin.id] !== iconKey) {
+          marker.setIcon(this.createBinMapIcon(color, size, pinClasses));
+          this.binMapMarkerKeys[bin.id] = iconKey;
+        }
+        if (!marker.getTooltip() || marker.getTooltip().getContent() !== labelText) {
+          marker.setTooltipContent(labelText);
+        }
+        if (!marker.getPopup() || marker.getPopup().getContent() !== popupHtml) {
+          marker.setPopupContent(popupHtml);
+        }
+      }
+    });
+
+    // Update or create vehicle / depot marker
+    const vehicleLabel = this.userLocation
+      ? (this.userLocation.simulated ? "Patrol Vehicle #1" : "Field Unit (GPS)")
+      : defaultDepot.name;
+    const vehicleIcon = L.divIcon({
+      className: "bin-map-marker-wrap",
+      html: `<div class="vehicle-map-pin"></div>`,
+      iconSize: [18, 18],
+      iconAnchor: [9, 9]
+    });
+
+    if (!this.vehicleMapMarker) {
+      this.vehicleMapMarker = L.marker(startLatLng, { icon: vehicleIcon })
+        .addTo(this.routeMap)
+        .bindTooltip(vehicleLabel, {
+          permanent: true,
+          direction: "right",
+          offset: [12, 0],
+          className: "bin-map-label"
+        });
+    } else {
+      this.vehicleMapMarker.setLatLng(startLatLng);
+      this.vehicleMapMarker.setTooltipContent(vehicleLabel);
+    }
+
+    this.applyMapAutoView();
   }
 
   exportLogs() {

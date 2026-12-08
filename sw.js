@@ -1,5 +1,5 @@
-const CACHE_NAME = "ecopulse-v3";
-const NETWORK_FIRST_PATHS = new Set(["/", "/index.html", "/app.js"]);
+const CACHE_NAME = "ecopulse-v4";
+const NETWORK_FIRST_PATHS = new Set(["/", "/index.html", "/app.js", "/styles.css"]);
 const ASSETS = [
   "/",
   "/index.html",
