@@ -9,6 +9,7 @@
   <meta name="theme-color" content="#111827">
   <link rel="icon" type="image/png" sizes="192x192" href="/icon-192.png">
   <link rel="apple-touch-icon" sizes="192x192" href="/icon-192.png">
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" crossorigin="">
 </head>
 <body>
 
@@ -169,7 +170,7 @@
           <select id="filterStatus" class="filter-select">
             <option value="all">All Receptacles</option>
             <option value="critical">Critical (&ge; Setpoint)</option>
-            <option value="warning">Moderate (60% - 79%)</option>
+            <option value="warning">Moderate (60% &ndash; &lt; Setpoint)</option>
             <option value="normal">Normal (&lt; 60%)</option>
           </select>
         </div>
@@ -200,6 +201,9 @@
             <select id="simBinSelect" class="select-input">
               <!-- Populated by JavaScript -->
             </select>
+            <div id="simLiveNotice" class="sim-live-notice" style="display:none;">
+              BIN-101 is receiving live telemetry from the ESP32 prototype via Firebase. Manual simulation controls are disabled for this node.
+            </div>
           </div>
 
           <div class="field-group">
@@ -287,7 +291,7 @@
               <div class="step-badge">4</div>
               <div class="step-details">
                 <h4>Threshold Comparator</h4>
-                <div id="calcAlertDecision" style="font-size:0.775rem; color:var(--text-muted); margin-top:0.2rem">Sub-threshold: Fill (75%) &lt; Setpoint (80%)</div>
+                <div id="calcAlertDecision" style="font-size:0.775rem; color:var(--text-muted); margin-top:0.2rem">Sub-threshold: Fill &lt; Setpoint</div>
               </div>
             </div>
 
@@ -326,20 +330,22 @@
               <div style="font-size:0.72rem; color:var(--text-muted);" id="gpsSubText">Vehicle tracking available via browser geolocation or simulated telemetry</div>
             </div>
           </div>
-          <div style="display:flex; gap:0.5rem; align-items:center;">
+          <div style="display:flex; gap:0.5rem; align-items:center; flex-wrap:wrap;">
+            <button class="btn btn-secondary btn-xs" id="btnCenterLiveBin" title="Center map on BIN-101 live GPS location">Focus BIN-101</button>
+            <button class="btn btn-secondary btn-xs" id="btnFitAllBins" title="Fit all bin markers on map">Fit All</button>
             <button class="btn btn-primary btn-xs" id="btnAcquireGPS">Acquire Vehicle Location</button>
             <button class="btn btn-secondary btn-xs" id="btnSimulateGPS">Simulate Route Patrol</button>
           </div>
         </div>
 
         <div class="map-viewport">
-          <canvas id="campusMapCanvas"></canvas>
+          <div id="campusRouteMap" class="route-map-canvas" role="region" aria-label="Live waste bin geographical map"></div>
           <div class="map-key">
-            <div style="font-weight:700; color:#fff; margin-bottom:0.15rem;">Grid Legend</div>
-            <div class="key-item"><span class="key-dot" style="background:#ef4444"></span> Critical Dispatch (&ge; 80%)</div>
-            <div class="key-item"><span class="key-dot" style="background:#f59e0b"></span> Moderate (60% - 79%)</div>
+            <div style="font-weight:700; color:#fff; margin-bottom:0.15rem;">Map Legend</div>
+            <div class="key-item"><span class="key-dot" style="background:#ef4444"></span> Critical Dispatch (&ge; Setpoint; BIN-101: 85%)</div>
+            <div class="key-item"><span class="key-dot" style="background:#f59e0b"></span> Moderate (60% &ndash; &lt; Setpoint)</div>
             <div class="key-item"><span class="key-dot" style="background:#10b981"></span> Nominal (&lt; 60%)</div>
-            <div class="key-item"><span class="key-dot" style="background:#38bdf8"></span> Vehicle Base Station</div>
+            <div class="key-item"><span class="key-dot" style="background:#38bdf8"></span> Vehicle / Depot</div>
           </div>
         </div>
       </div>
@@ -435,6 +441,7 @@
     <div style="margin-top: 0.25rem;">Autonomous Sensor Array &bull; Adaptive Routing &bull; Dynamic Dispatch</div>
   </footer>
 
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" crossorigin=""></script>
   <script src="app.js"></script>
   <script>
     if ('serviceWorker' in navigator) {
