@@ -1,16 +1,21 @@
 // EcoPulse Operations - Smart Waste Telemetry & Fleet Dispatch Console
 // Autonomous IoT Ultrasonic Monitoring, Debounce Controller & Route Optimization
 
+const LIVE_BIN_ID = "BIN-101";
+const LIVE_URL = "https://smart-dustbin-demo-default-rtdb.firebaseio.com/bins/bin1.json";
+const LIVE_BIN_HEIGHT_CM = 29.5;
+const POLL_MS = 3000;
+
 const DEFAULT_BINS = [
   {
     id: "BIN-101",
-    nodeId: "NODE-ESP32-01",
+    nodeId: "ESP32 Prototype",
     name: "North Academic Wing - Level 1",
     location: "Building A, North Lobby Corridor",
     lat: 12.90815,
     lng: 77.56582,
-    heightCm: 100,
-    currentDistanceCm: 35,
+    heightCm: LIVE_BIN_HEIGHT_CM,
+    currentDistanceCm: LIVE_BIN_HEIGHT_CM,
     alertThresholdPct: 80,
     lastAlertTime: null,
     cooldownSecondsRemaining: 0,
@@ -137,12 +142,28 @@ class SmartWasteApp {
     this.userLocation = null;
     this.gpsWatchId = null;
     this.simulatedGPSInterval = null;
+    this.isPollingLive = false;
+    this.liveState = this.createInitialLiveState();
 
     this.initAudio();
     this.initElements();
     this.bindEvents();
     this.startCooldownInterval();
     this.render();
+    this.startLivePolling();
+  }
+
+  createInitialLiveState() {
+    return {
+      lastUpdatedAt: null,
+      lastSeenLocalMs: null,
+      fetchFailed: false,
+      lastRenderedIsLive: null,
+      lastLogTimeMs: 0,
+      lastLoggedFillPct: null,
+      gpsFix: false,
+      satellites: 0
+    };
   }
 
   loadBins() {
@@ -159,7 +180,15 @@ class SmartWasteApp {
             if (!bin.rssi) { bin.rssi = def.rssi; }
             if (!bin.lastService) { bin.lastService = def.lastService; }
           }
+          if (bin.id === LIVE_BIN_ID) {
+            bin.heightCm = LIVE_BIN_HEIGHT_CM;
+            bin.nodeId = "ESP32 Prototype";
+            if (typeof bin.currentDistanceCm !== "number" || bin.currentDistanceCm < 0 || bin.currentDistanceCm > LIVE_BIN_HEIGHT_CM) {
+              bin.currentDistanceCm = LIVE_BIN_HEIGHT_CM;
+            }
+          }
         });
+        localStorage.setItem("ecopulse_bins_v2", JSON.stringify(parsed));
         return parsed;
       }
     } catch (e) {
@@ -266,6 +295,7 @@ class SmartWasteApp {
     this.simDistanceInput = document.getElementById("simDistanceInput");
     this.simDistanceVal = document.getElementById("simDistanceVal");
     this.simHeightDisplay = document.getElementById("simHeightDisplay");
+    this.simLiveNotice = document.getElementById("simLiveNotice");
     this.calcInputEcho = document.getElementById("calcInputEcho");
     this.calcValidationStatus = document.getElementById("calcValidationStatus");
     this.calcCorrectedDistance = document.getElementById("calcCorrectedDistance");
@@ -334,6 +364,7 @@ class SmartWasteApp {
           localStorage.removeItem("ecopulse_logs_v2");
           this.bins = JSON.parse(JSON.stringify(DEFAULT_BINS));
           this.logs = [];
+          this.liveState = this.createInitialLiveState();
           this.addLog("SYSTEM", "SYS-00", "Gateway restored to factory baseline state.");
           this.render();
           this.showToast("System Reinitialized", "All receptacles and calibration registers restored.", "info");
@@ -411,6 +442,7 @@ class SmartWasteApp {
 
     if (this.btnSendReading) {
       this.btnSendReading.addEventListener("click", () => {
+        if (this.simBinSelect && this.simBinSelect.value === LIVE_BIN_ID) return;
         const rawDistance = parseFloat(this.simDistanceInput.value);
         this.processSensorReading(this.simBinSelect.value, rawDistance);
       });
@@ -661,6 +693,23 @@ class SmartWasteApp {
   syncSimulatorWithSelectedBin() {
     const bin = this.getSelectedBin();
     if (!bin) return;
+    const isLiveBin = bin.id === LIVE_BIN_ID;
+    const simControls = [
+      this.simDistanceSlider,
+      this.simDistanceInput,
+      this.btnSimNegative,
+      this.btnSimOverflowDistance,
+      this.btnSimFull,
+      this.btnSimEmpty,
+      this.btnSendReading
+    ];
+    simControls.forEach(ctrl => {
+      if (ctrl) ctrl.disabled = isLiveBin;
+    });
+    if (this.simLiveNotice) {
+      this.simLiveNotice.style.display = isLiveBin ? "block" : "none";
+    }
+
     this.simHeightDisplay.textContent = `${bin.heightCm} cm`;
     this.simDistanceSlider.max = Math.max(160, bin.heightCm + 40);
     this.simDistanceSlider.value = bin.currentDistanceCm;
@@ -762,6 +811,22 @@ class SmartWasteApp {
         bin.id,
         `Echo boundary correction: raw ${rawDistance} cm adjusted to ${calc.correctedDistance} cm.`
       );
+    } else if (bin.id === LIVE_BIN_ID) {
+      const nowMs = Date.now();
+      const fillDelta =
+        this.liveState.lastLoggedFillPct === null
+          ? Infinity
+          : Math.abs(calc.fillPercent - this.liveState.lastLoggedFillPct);
+      const timeElapsed = nowMs - this.liveState.lastLogTimeMs >= 60000;
+      if (fillDelta >= 5 || timeElapsed) {
+        this.liveState.lastLogTimeMs = nowMs;
+        this.liveState.lastLoggedFillPct = calc.fillPercent;
+        this.addLog(
+          "TELEMETRY",
+          bin.id,
+          `Live ESP32 ping: ${calc.correctedDistance} cm distance, volumetric capacity ${calc.fillPercent}%.`
+        );
+      }
     } else {
       this.addLog(
         "TELEMETRY",
@@ -866,12 +931,90 @@ class SmartWasteApp {
       if (changed) {
         this.updateCooldownDisplaysOnly();
       }
+      this.checkLiveStatusTimeout();
     }, 1000);
+  }
+
+  isLiveNodeOnline() {
+    if (this.liveState.fetchFailed || this.liveState.lastSeenLocalMs === null) {
+      return false;
+    }
+    return Date.now() - this.liveState.lastSeenLocalMs <= 20000;
+  }
+
+  checkLiveStatusTimeout() {
+    const currentlyLive = this.isLiveNodeOnline();
+    if (this.liveState.lastRenderedIsLive !== currentlyLive) {
+      this.renderBinsGrid();
+    }
+  }
+
+  startLivePolling() {
+    this.pollLiveBin();
+    this.livePollInterval = setInterval(() => this.pollLiveBin(), POLL_MS);
+  }
+
+  async pollLiveBin() {
+    if (this.isPollingLive) return;
+    this.isPollingLive = true;
+    try {
+      const response = await fetch(LIVE_URL, { cache: "no-store" });
+      if (!response.ok) {
+        throw new Error(`HTTP ${response.status}`);
+      }
+      const data = await response.json();
+      if (!data || typeof data !== "object") {
+        this.liveState.fetchFailed = true;
+        this.checkLiveStatusTimeout();
+        return;
+      }
+
+      this.liveState.fetchFailed = false;
+      const liveBin = this.bins.find(b => b.id === LIVE_BIN_ID);
+      if (!liveBin) return;
+
+      const updatedAt = data.updatedAt;
+      if (updatedAt !== undefined && updatedAt !== null && updatedAt !== this.liveState.lastUpdatedAt) {
+        this.liveState.lastUpdatedAt = updatedAt;
+        this.liveState.lastSeenLocalMs = Date.now();
+
+        const hasValidFix =
+          Boolean(data.gpsFix) &&
+          typeof data.lat === "number" &&
+          typeof data.lng === "number" &&
+          data.lat !== 0 &&
+          data.lng !== 0;
+
+        this.liveState.gpsFix = hasValidFix;
+        this.liveState.satellites = typeof data.satellites === "number" ? data.satellites : 0;
+
+        if (hasValidFix) {
+          liveBin.lat = data.lat;
+          liveBin.lng = data.lng;
+        }
+
+        if (typeof data.distanceCm === "number" && !Number.isNaN(data.distanceCm)) {
+          this.processSensorReading(LIVE_BIN_ID, data.distanceCm);
+        } else {
+          this.saveBins();
+          this.render();
+        }
+      } else {
+        this.checkLiveStatusTimeout();
+      }
+    } catch (e) {
+      this.liveState.fetchFailed = true;
+      this.checkLiveStatusTimeout();
+    } finally {
+      this.isPollingLive = false;
+    }
   }
 
   startAutoSimulation() {
     this.autoSimInterval = setInterval(() => {
-      const randomBin = this.bins[Math.floor(Math.random() * this.bins.length)];
+      const simBins = this.bins.filter(b => b.id !== LIVE_BIN_ID);
+      if (simBins.length === 0) return;
+      const randomBin = simBins[Math.floor(Math.random() * simBins.length)];
       let delta = -(Math.floor(Math.random() * 8) + 2);
       if (Math.random() < 0.15 && randomBin.currentDistanceCm < 30) {
         this.emptyBin(randomBin.id);
@@ -1006,6 +1149,30 @@ class SmartWasteApp {
         distanceBadge = `<span class="chip chip-dist">${dMeters < 1000 ? dMeters + ' m' : (dMeters / 1000).toFixed(2) + ' km'}</span>`;
       }
 
+      const isLiveBin = bin.id === LIVE_BIN_ID;
+      let liveStatusBadge = "";
+      let gpsStatusChip = "";
+      if (isLiveBin) {
+        const isOnline = this.isLiveNodeOnline();
+        this.liveState.lastRenderedIsLive = isOnline;
+        if (isOnline) {
+          liveStatusBadge = `<span class="status-pill green live-badge"><span class="live-dot"></span>LIVE</span>`;
+        } else {
+          const lastSeenText = this.liveState.lastSeenLocalMs
+            ? new Date(this.liveState.lastSeenLocalMs).toLocaleTimeString()
+            : "never";
+          liveStatusBadge = `<span class="status-pill grey live-badge">OFFLINE - last seen ${lastSeenText}</span>`;
+        }
+
+        if (this.liveState.gpsFix) {
+          gpsStatusChip = `<span class="chip chip-gps-live">GPS: live fix (${this.liveState.satellites} satellites)</span>`;
+        } else {
+          gpsStatusChip = `<span class="chip chip-gps-nofix">GPS: no fix</span>`;
+        }
+      }
+
+      const coordPrecision = isLiveBin && this.liveState.gpsFix ? 5 : 4;
+
       return `
         <div class="bin-item ${fill >= bin.alertThresholdPct ? 'critical' : ''}">
           <div class="bin-top">
@@ -1014,11 +1181,15 @@ class SmartWasteApp {
               <div class="bin-name">${bin.name}</div>
               <div class="bin-loc">${bin.location}</div>
               <div class="meta-chips">
-                <span class="chip chip-gps">${bin.lat.toFixed(4)}°N, ${bin.lng.toFixed(4)}°E</span>
+                <span class="chip chip-gps">${bin.lat.toFixed(coordPrecision)}°N, ${bin.lng.toFixed(coordPrecision)}°E</span>
+                ${gpsStatusChip}
                 ${distanceBadge}
               </div>
             </div>
-            <span class="status-pill ${badgeClass}">${statusLabel}</span>
+            <div class="status-pill-stack">
+              ${liveStatusBadge}
+              <span class="status-pill ${badgeClass}">${statusLabel}</span>
+            </div>
           </div>
 
           <div class="bin-middle">
