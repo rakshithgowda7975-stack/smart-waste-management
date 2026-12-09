@@ -1,4 +1,4 @@
-const CACHE_NAME = "ecopulse-v4";
+const CACHE_NAME = "ecopulse-v5";
 const NETWORK_FIRST_PATHS = new Set(["/", "/index.html", "/app.js", "/styles.css"]);
 const ASSETS = [
   "/",
@@ -37,7 +37,7 @@ self.addEventListener("fetch", (e) => {
 
   if (NETWORK_FIRST_PATHS.has(url.pathname) || e.request.mode === "navigate") {
     e.respondWith(
-      fetch(e.request)
+      fetch(e.request, { cache: "no-cache" })
         .then((res) => {
           if (res && res.ok) {
             const copy = res.clone();
