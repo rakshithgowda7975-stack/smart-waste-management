@@ -337,6 +337,13 @@
             <select id="demoGpsBinSelect" class="filter-select"></select>
             <button id="btnDemoTagGps" class="btn btn-secondary" type="button">Set GPS</button>
           </div>
+          <label class="fast-cooldown-row" for="chkAllowAnyGps">
+            <div>
+              <div class="fast-cooldown-title" style="color:var(--text-primary);">Test mode: accept live GPS from anywhere</div>
+              <div class="fast-cooldown-desc">Skips the 500 m installed location check for BIN-101 so you can test live GPS away from campus.</div>
+            </div>
+            <input type="checkbox" id="chkAllowAnyGps" class="fast-cooldown-chk">
+          </label>
         </div>
       </details>
     </section>
@@ -364,10 +371,13 @@
             </div>
           </div>
           <div class="map-toolbar-actions">
-            <button class="btn btn-secondary" id="btnCenterLiveBin" type="button" title="Center map on the live ESP32 bin">Focus Live Bin</button>
-            <button class="btn btn-secondary" id="btnFitAllBins" type="button" title="Show all bins together on the map">Show All</button>
+            <button class="btn btn-secondary" id="btnCenterLiveBin" type="button" title="Center map on BIN-101">Focus BIN-101</button>
+            <button class="btn btn-secondary" id="btnFitAllBins" type="button" title="Show all bins together on the map">Fit All</button>
             <button class="btn btn-primary" id="btnAcquireGPS" type="button" title="Use your device GPS on the map">Use My Location</button>
           </div>
+        </div>
+        <div id="mapLiveAwayNote" class="map-away-note" style="display:none;">
+          BIN-101 is offline / not at its installed location
         </div>
 
         <div class="map-viewport">

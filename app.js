@@ -17,6 +17,10 @@ const THEME_STORAGE_KEY = "ecopulse_theme";
 const LIVE_BIN_HEIGHT_CM = 29.5;
 const LIVE_BIN_FULL_DISTANCE_CM = 4;
 const LIVE_BIN_ALERT_THRESHOLD_PCT = 85;
+const LIVE_BIN_INSTALLED_LAT = 12.90815;
+const LIVE_BIN_INSTALLED_LNG = 77.56582;
+const LIVE_BIN_MAX_DISTANCE_M = 500;
+const ALLOW_ANY_GPS_STORAGE_KEY = "ecopulse_allow_any_gps_v1";
 const EMPTY_THRESHOLD_PCT = 20;
 const POLL_MS = 3000;
 const CLEARANCE_WAIT_MS = 8000;
@@ -159,6 +163,7 @@ class SmartWasteApp {
   constructor() {
     this.savedBinNames = this.loadSavedBinNamesCache();
     this.binNamesLocalOnly = this.loadBinNamesLocalOnlyFlag();
+    this.allowAnyGps = this.loadAllowAnyGpsSetting();
     this.editingBinId = null;
     this.editingDraftName = "";
     this.editingError = "";
@@ -201,14 +206,33 @@ class SmartWasteApp {
       lastSeenLocalMs: null,
       fetchFailed: false,
       lastRenderedIsLive: null,
+      lastRenderedIsAway: null,
       lastLogTimeMs: 0,
       lastLoggedFillPct: null,
       gpsFix: false,
       satellites: 0,
+      isAway: false,
+      awayDistanceMeters: null,
+      wasAwayLogged: false,
       lastLiveLat: null,
       lastLiveLng: null,
       pendingLiveCenter: false
     };
+  }
+
+  loadAllowAnyGpsSetting() {
+    try {
+      return localStorage.getItem(ALLOW_ANY_GPS_STORAGE_KEY) === "true";
+    } catch (e) {
+      return false;
+    }
+  }
+
+  saveAllowAnyGpsSetting(enabled) {
+    this.allowAnyGps = Boolean(enabled);
+    try {
+      localStorage.setItem(ALLOW_ANY_GPS_STORAGE_KEY, this.allowAnyGps ? "true" : "false");
+    } catch (e) {}
   }
 
   getDefaultBinName(binId) {
@@ -339,6 +363,8 @@ class SmartWasteApp {
             bin.alertThresholdPct = LIVE_BIN_ALERT_THRESHOLD_PCT;
             bin.nodeId = "ESP32 Prototype";
             bin.location = LIVE_BIN_LOCATION;
+            bin.lat = LIVE_BIN_INSTALLED_LAT;
+            bin.lng = LIVE_BIN_INSTALLED_LNG;
             if (typeof bin.currentDistanceCm !== "number" || bin.currentDistanceCm < 0 || bin.currentDistanceCm > LIVE_BIN_HEIGHT_CM) {
               bin.currentDistanceCm = LIVE_BIN_HEIGHT_CM;
             }
@@ -499,6 +525,8 @@ class SmartWasteApp {
     this.filterBin = document.getElementById("filterBin");
     this.demoGpsBinSelect = document.getElementById("demoGpsBinSelect");
     this.btnDemoTagGps = document.getElementById("btnDemoTagGps");
+    this.chkAllowAnyGps = document.getElementById("chkAllowAnyGps");
+    this.mapLiveAwayNote = document.getElementById("mapLiveAwayNote");
 
     this.simBinSelect = document.getElementById("simBinSelect");
     this.simDistanceSlider = document.getElementById("simDistanceSlider");
@@ -614,6 +642,21 @@ class SmartWasteApp {
       this.btnDemoTagGps.addEventListener("click", () => {
         const targetId = this.demoGpsBinSelect ? this.demoGpsBinSelect.value : LIVE_BIN_ID;
         if (targetId) this.tagBinWithUserGPS(targetId);
+      });
+    }
+    if (this.chkAllowAnyGps) {
+      this.chkAllowAnyGps.checked = this.allowAnyGps;
+      this.chkAllowAnyGps.addEventListener("change", (e) => {
+        this.saveAllowAnyGpsSetting(e.target.checked);
+        this.liveState.lastUpdatedAt = null;
+        this.showToast(
+          "GPS Location Check",
+          this.allowAnyGps
+            ? "Test mode ON: accepting live GPS from any distance."
+            : `Location check ON: BIN-101 must be within ${LIVE_BIN_MAX_DISTANCE_M} m of installed site.`,
+          "info"
+        );
+        this.pollLiveBin();
       });
     }
     window.addEventListener("resize", () => {
@@ -1036,7 +1079,9 @@ class SmartWasteApp {
     }
 
     if (this.gpsSubText) {
-      const criticalBins = this.bins.filter(b => this.getBinFillPercent(b) >= b.alertThresholdPct);
+      const criticalBins = this.bins.filter(
+        b => !(b.id === LIVE_BIN_ID && this.liveState.isAway) && this.getBinFillPercent(b) >= b.alertThresholdPct
+      );
 
       if (criticalBins.length > 0) {
         let closestBin = null;
@@ -1246,91 +1291,94 @@ class SmartWasteApp {
   processSensorReading(binId, rawDistance, options = {}) {
     const bin = this.bins.find(b => b.id === binId);
     if (!bin) return;
+    const isLiveAway = bin.id === LIVE_BIN_ID && this.liveState.isAway;
     const { suppressAlertNotification = false } = options;
 
     const calc = this.validateAndCalculate(bin, rawDistance);
     bin.currentDistanceCm = calc.correctedDistance;
     bin.status = calc.status;
 
-    if (!calc.isValid) {
-      this.addLog(
-        "FILTER",
-        bin.id,
-        `Echo boundary correction: raw ${rawDistance} cm adjusted to ${calc.correctedDistance} cm.`
-      );
-    } else if (bin.id === LIVE_BIN_ID) {
-      const nowMs = Date.now();
-      const fillDelta =
-        this.liveState.lastLoggedFillPct === null
-          ? Infinity
-          : Math.abs(calc.fillPercent - this.liveState.lastLoggedFillPct);
-      const timeElapsed = nowMs - this.liveState.lastLogTimeMs >= 60000;
-      if (fillDelta >= 5 || timeElapsed) {
-        this.liveState.lastLogTimeMs = nowMs;
-        this.liveState.lastLoggedFillPct = calc.fillPercent;
+    if (!isLiveAway) {
+      if (!calc.isValid) {
+        this.addLog(
+          "FILTER",
+          bin.id,
+          `Echo boundary correction: raw ${rawDistance} cm adjusted to ${calc.correctedDistance} cm.`
+        );
+      } else if (bin.id === LIVE_BIN_ID) {
+        const nowMs = Date.now();
+        const fillDelta =
+          this.liveState.lastLoggedFillPct === null
+            ? Infinity
+            : Math.abs(calc.fillPercent - this.liveState.lastLoggedFillPct);
+        const timeElapsed = nowMs - this.liveState.lastLogTimeMs >= 60000;
+        if (fillDelta >= 5 || timeElapsed) {
+          this.liveState.lastLogTimeMs = nowMs;
+          this.liveState.lastLoggedFillPct = calc.fillPercent;
+          this.addLog(
+            "TELEMETRY",
+            bin.id,
+            `Live ESP32 ping: ${calc.correctedDistance} cm distance, volumetric capacity ${calc.fillPercent}%.`
+          );
+        }
+      } else {
         this.addLog(
           "TELEMETRY",
           bin.id,
-          `Live ESP32 ping: ${calc.correctedDistance} cm distance, volumetric capacity ${calc.fillPercent}%.`
+          `Ping registered: ${calc.correctedDistance} cm distance, volumetric capacity ${calc.fillPercent}%.`
         );
       }
-    } else {
-      this.addLog(
-        "TELEMETRY",
-        bin.id,
-        `Ping registered: ${calc.correctedDistance} cm distance, volumetric capacity ${calc.fillPercent}%.`
-      );
-    }
 
-    if (calc.fillPercent < bin.alertThresholdPct) {
-      if (bin.cooldownSecondsRemaining > 0) {
-        bin.cooldownSecondsRemaining = 0;
-        bin.lastAlertTime = null;
-        this.addLog(
-          "RESET",
-          bin.id,
-          `Capacity normalized (${calc.fillPercent}% < ${bin.alertThresholdPct}%). Hysteresis timer reset to zero.`
-        );
-      }
-    } else if (!suppressAlertNotification) {
-      if (bin.cooldownSecondsRemaining > 0) {
-        this.addLog(
-          "HYSTERESIS",
-          bin.id,
-          `Notification suppressed for ${bin.name} (${bin.id}) (${this.formatTime(bin.cooldownSecondsRemaining)} remaining on debounce).`
-        );
-        this.showToast(
-          "Alert Cooldown Active",
-          `${bin.name} is at ${calc.fillPercent}%, but repeat alert is paused by the 60-minute cooldown.`,
-          "warning"
-        );
-      } else {
-        bin.cooldownSecondsRemaining = this.cooldownDuration;
-        bin.lastAlertTime = Date.now();
-        this.playAlertSound();
+      if (calc.fillPercent < bin.alertThresholdPct) {
+        if (bin.cooldownSecondsRemaining > 0) {
+          bin.cooldownSecondsRemaining = 0;
+          bin.lastAlertTime = null;
+          this.addLog(
+            "RESET",
+            bin.id,
+            `Capacity normalized (${calc.fillPercent}% < ${bin.alertThresholdPct}%). Hysteresis timer reset to zero.`
+          );
+        }
+      } else if (!suppressAlertNotification) {
+        if (bin.cooldownSecondsRemaining > 0) {
+          this.addLog(
+            "HYSTERESIS",
+            bin.id,
+            `Notification suppressed for ${bin.name} (${bin.id}) (${this.formatTime(bin.cooldownSecondsRemaining)} remaining on debounce).`
+          );
+          this.showToast(
+            "Alert Cooldown Active",
+            `${bin.name} is at ${calc.fillPercent}%, but repeat alert is paused by the 60-minute cooldown.`,
+            "warning"
+          );
+        } else {
+          bin.cooldownSecondsRemaining = this.cooldownDuration;
+          bin.lastAlertTime = Date.now();
+          this.playAlertSound();
 
-        const alertPayload = {
-          id: "DISP-" + Date.now().toString().slice(-4),
-          binId: bin.id,
-          binName: bin.name,
-          location: bin.location,
-          fillLevel: calc.fillPercent,
-          cleaner: bin.cleanerAssigned,
-          timestamp: new Date().toLocaleTimeString()
-        };
+          const alertPayload = {
+            id: "DISP-" + Date.now().toString().slice(-4),
+            binId: bin.id,
+            binName: bin.name,
+            location: bin.location,
+            fillLevel: calc.fillPercent,
+            cleaner: bin.cleanerAssigned,
+            timestamp: new Date().toLocaleTimeString()
+          };
 
-        this.alerts.unshift(alertPayload);
-        this.addLog(
-          "DISPATCH",
-          bin.id,
-          `DISPATCH ISSUED: ${bin.name} breached ${bin.alertThresholdPct}% setpoint (Current: ${calc.fillPercent}%). Assigned to ${bin.cleanerAssigned}.`
-        );
+          this.alerts.unshift(alertPayload);
+          this.addLog(
+            "DISPATCH",
+            bin.id,
+            `DISPATCH ISSUED: ${bin.name} breached ${bin.alertThresholdPct}% setpoint (Current: ${calc.fillPercent}%). Assigned to ${bin.cleanerAssigned}.`
+          );
 
-        this.showToast(
-          `Pickup Needed: ${bin.name}`,
-          `${bin.name} reached ${calc.fillPercent}%. Task assigned to ${bin.cleanerAssigned.split(" ")[0]}.`,
-          "danger"
-        );
+          this.showToast(
+            `Pickup Needed: ${bin.name}`,
+            `${bin.name} reached ${calc.fillPercent}%. Task assigned to ${bin.cleanerAssigned.split(" ")[0]}.`,
+            "danger"
+          );
+        }
       }
     }
 
@@ -1408,13 +1456,56 @@ class SmartWasteApp {
       Boolean(data.gpsFix) &&
       typeof data.lat === "number" &&
       typeof data.lng === "number" &&
+      Number.isFinite(data.lat) &&
+      Number.isFinite(data.lng) &&
       data.lat !== 0 &&
       data.lng !== 0;
 
-    this.liveState.gpsFix = hasValidFix;
-    this.liveState.satellites = typeof data.satellites === "number" ? data.satellites : 0;
-
     if (hasValidFix) {
+      const distanceMeters = this.calculateDistanceMeters(
+        data.lat,
+        data.lng,
+        LIVE_BIN_INSTALLED_LAT,
+        LIVE_BIN_INSTALLED_LNG
+      );
+
+      if (!this.allowAnyGps && distanceMeters > LIVE_BIN_MAX_DISTANCE_M) {
+        this.liveState.isAway = true;
+        this.liveState.awayDistanceMeters = distanceMeters;
+        this.liveState.gpsFix = false;
+        this.liveState.satellites = 0;
+        this.liveState.lastLiveLat = null;
+        this.liveState.lastLiveLng = null;
+        this.liveState.pendingLiveCenter = false;
+        liveBin.lat = LIVE_BIN_INSTALLED_LAT;
+        liveBin.lng = LIVE_BIN_INSTALLED_LNG;
+        liveBin.manualPickupRequested = false;
+
+        if (!this.liveState.wasAwayLogged) {
+          this.liveState.wasAwayLogged = true;
+          this.addLog(
+            "LOCATION",
+            LIVE_BIN_ID,
+            `BIN-101 is away from installed location (${(distanceMeters / 1000).toFixed(1)} km). Treated as offline.`
+          );
+        }
+        return;
+      }
+
+      if (this.liveState.wasAwayLogged) {
+        this.liveState.wasAwayLogged = false;
+        this.addLog(
+          "LOCATION",
+          LIVE_BIN_ID,
+          `BIN-101 returned to installed location.`
+        );
+      }
+
+      this.liveState.isAway = false;
+      this.liveState.awayDistanceMeters = null;
+      this.liveState.gpsFix = true;
+      this.liveState.satellites = typeof data.satellites === "number" ? data.satellites : 0;
+
       const coordsChanged =
         this.liveState.lastLiveLat !== data.lat ||
         this.liveState.lastLiveLng !== data.lng;
@@ -1425,7 +1516,27 @@ class SmartWasteApp {
       if (coordsChanged) {
         this.liveState.pendingLiveCenter = true;
       }
+      return;
     }
+
+    if (this.liveState.wasAwayLogged) {
+      this.liveState.wasAwayLogged = false;
+      this.addLog(
+        "LOCATION",
+        LIVE_BIN_ID,
+        `BIN-101 returned to installed location (GPS: no fix).`
+      );
+    }
+
+    this.liveState.isAway = false;
+    this.liveState.awayDistanceMeters = null;
+    this.liveState.gpsFix = false;
+    this.liveState.satellites = 0;
+    this.liveState.lastLiveLat = null;
+    this.liveState.lastLiveLng = null;
+    this.liveState.pendingLiveCenter = false;
+    liveBin.lat = LIVE_BIN_INSTALLED_LAT;
+    liveBin.lng = LIVE_BIN_INSTALLED_LNG;
   }
 
   async fetchLiveFirebasePayload() {
@@ -1597,7 +1708,7 @@ class SmartWasteApp {
   }
 
   isLiveNodeOnline() {
-    if (this.liveState.fetchFailed || this.liveState.lastSeenLocalMs === null) {
+    if (this.liveState.isAway || this.liveState.fetchFailed || this.liveState.lastSeenLocalMs === null) {
       return false;
     }
     return Date.now() - this.liveState.lastSeenLocalMs <= 20000;
@@ -1605,10 +1716,16 @@ class SmartWasteApp {
 
   checkLiveStatusTimeout() {
     const currentlyLive = this.isLiveNodeOnline();
-    if (this.liveState.lastRenderedIsLive !== currentlyLive) {
+    const currentlyAway = Boolean(this.liveState.isAway);
+    if (
+      this.liveState.lastRenderedIsLive !== currentlyLive ||
+      this.liveState.lastRenderedIsAway !== currentlyAway
+    ) {
       this.liveState.lastRenderedIsLive = currentlyLive;
+      this.liveState.lastRenderedIsAway = currentlyAway;
       this.renderStats();
       this.renderBinsGrid();
+      this.renderCleanerAlerts();
       this.drawCampusRouteMap();
     }
   }
@@ -1732,18 +1849,20 @@ class SmartWasteApp {
   }
 
   renderStats() {
-    const total = this.bins.length;
+    const activeBins = this.bins.filter(b => !(b.id === LIVE_BIN_ID && this.liveState.isAway));
+    const total = activeBins.length;
     let criticalCount = 0;
     let totalFill = 0;
 
-    this.bins.forEach(bin => {
+    activeBins.forEach(bin => {
       const fill = this.getBinFillPercent(bin);
       totalFill += fill;
       if (fill >= bin.alertThresholdPct) criticalCount++;
     });
 
-    const avgFill = Math.round(totalFill / total);
+    const avgFill = total > 0 ? Math.round(totalFill / total) : 0;
     const isLiveOnline = this.isLiveNodeOnline();
+    const isAway = Boolean(this.liveState.isAway);
     const liveBin = this.bins.find(b => b.id === LIVE_BIN_ID);
 
     if (this.statTotalBins) this.statTotalBins.textContent = total;
@@ -1758,7 +1877,11 @@ class SmartWasteApp {
       this.statLiveSensor.style.color = isLiveOnline ? "var(--primary)" : "var(--text-muted)";
     }
     if (this.statLiveSensorCaption && liveBin) {
-      this.statLiveSensorCaption.textContent = `${liveBin.name}`;
+      if (isAway && typeof this.liveState.awayDistanceMeters === "number") {
+        this.statLiveSensorCaption.textContent = `Away (${(this.liveState.awayDistanceMeters / 1000).toFixed(1)} km from site)`;
+      } else {
+        this.statLiveSensorCaption.textContent = `${liveBin.name}`;
+      }
     }
     if (this.statLiveSensorBadge) {
       this.statLiveSensorBadge.className = `metric-badge ${isLiveOnline ? "green" : "amber"}`;
@@ -1769,7 +1892,9 @@ class SmartWasteApp {
       this.headerLiveStatus.classList.toggle("offline", !isLiveOnline);
       this.headerLiveStatusText.textContent = isLiveOnline
         ? "ESP32 Live: Online"
-        : "ESP32 Live: Offline";
+        : isAway
+          ? "ESP32 Live: Offline (Away)"
+          : "ESP32 Live: Offline";
     }
 
     if (this.statLastUpdated) {
@@ -1780,7 +1905,11 @@ class SmartWasteApp {
           second: "2-digit"
         });
         if (this.statLastUpdatedCaption) {
-          this.statLastUpdatedCaption.textContent = isLiveOnline ? "Live ESP32 reading" : "Last recorded sensor reading";
+          this.statLastUpdatedCaption.textContent = isAway
+            ? "Reading ignored while away"
+            : isLiveOnline
+              ? "Live ESP32 reading"
+              : "Last recorded sensor reading";
         }
       } else {
         this.statLastUpdated.textContent = "Waiting...";
@@ -1876,10 +2005,20 @@ class SmartWasteApp {
       }
 
       const isLiveBin = bin.id === LIVE_BIN_ID;
+      const isLiveAway = isLiveBin && this.liveState.isAway;
       let liveStatusBadge = "";
       let gpsStatusChip = "";
       if (isLiveBin) {
-        if (isLiveOnline) {
+        if (isLiveAway) {
+          const kmAway = typeof this.liveState.awayDistanceMeters === "number"
+            ? (this.liveState.awayDistanceMeters / 1000).toFixed(1)
+            : "?";
+          liveStatusBadge = `<span class="status-pill grey">OFFLINE - away from installed location (${escapeHtml(kmAway)} km)</span>`;
+          statusColor = "#64748b";
+          badgeClass = "grey";
+          statusLabel = "Offline";
+          statusHelp = "Away from installed location";
+        } else if (isLiveOnline) {
           liveStatusBadge = `<span class="status-pill live-badge"><span class="live-dot"></span>LIVE</span>`;
         } else {
           const lastSeenText = this.liveState.lastSeenLocalMs
@@ -1888,15 +2027,17 @@ class SmartWasteApp {
           liveStatusBadge = `<span class="status-pill grey">OFFLINE (${escapeHtml(lastSeenText)})</span>`;
         }
 
-        if (this.liveState.gpsFix) {
-          gpsStatusChip = `<span class="chip chip-gps-live">Live GPS (${this.liveState.satellites} sats)</span>`;
-        } else {
-          gpsStatusChip = `<span class="chip chip-gps-nofix">GPS: no fix</span>`;
+        if (!isLiveAway) {
+          if (this.liveState.gpsFix) {
+            gpsStatusChip = `<span class="chip chip-gps-live">Live GPS (${this.liveState.satellites} sats)</span>`;
+          } else {
+            gpsStatusChip = `<span class="chip chip-gps-nofix">GPS: no fix</span>`;
+          }
         }
       }
 
       let distanceBadge = "";
-      if (this.userLocation) {
+      if (this.userLocation && !isLiveAway) {
         const dMeters = this.calculateDistanceMeters(this.userLocation.lat, this.userLocation.lng, bin.lat, bin.lng);
         distanceBadge = `<span class="chip chip-dist">${dMeters < 1000 ? dMeters + " m" : (dMeters / 1000).toFixed(2) + " km"} away</span>`;
       }
@@ -1941,7 +2082,7 @@ class SmartWasteApp {
           </div>
         `;
 
-      const showMainAction = fill >= 60;
+      const showMainAction = !isLiveAway && fill >= 60;
       const actionButton = showMainAction
         ? `
           <div class="bin-actions">
@@ -1957,7 +2098,7 @@ class SmartWasteApp {
         : "";
 
       return `
-        <article class="bin-item ${fill >= bin.alertThresholdPct ? "critical" : ""} ${isLiveBin ? "is-live-node" : ""}">
+        <article class="bin-item ${!isLiveAway && fill >= bin.alertThresholdPct ? "critical" : ""} ${isLiveBin ? "is-live-node" : ""}">
           <div class="bin-top">
             <div class="bin-title-col">
               <div class="bin-id-row">
@@ -1969,7 +2110,7 @@ class SmartWasteApp {
             </div>
             <div class="status-pill-stack">
               ${liveStatusBadge}
-              <span class="status-pill ${badgeClass}">${statusLabel}</span>
+              ${isLiveAway ? "" : `<span class="status-pill ${badgeClass}">${statusLabel}</span>`}
             </div>
           </div>
 
@@ -2032,7 +2173,9 @@ class SmartWasteApp {
 
   renderCleanerAlerts() {
     if (!this.cleanerAlertsList) return;
-    const taskBins = this.bins.filter(b => this.getBinFillPercent(b) >= b.alertThresholdPct || b.manualPickupRequested);
+    const taskBins = this.bins.filter(
+      b => !(b.id === LIVE_BIN_ID && this.liveState.isAway) && (this.getBinFillPercent(b) >= b.alertThresholdPct || b.manualPickupRequested)
+    );
 
     if (taskBins.length === 0) {
       this.cleanerAlertsList.innerHTML = `
@@ -2111,6 +2254,7 @@ class SmartWasteApp {
       else if (log.type === "FILTER") badge = `<span class="status-pill amber">FILTER</span>`;
       else if (log.type === "SERVICE") badge = `<span class="status-pill green">EMPTIED</span>`;
       else if (log.type === "CALIBRATION") badge = `<span class="status-pill grey">GPS</span>`;
+      else if (log.type === "LOCATION") badge = `<span class="status-pill grey">LOCATION</span>`;
       else if (log.type === "CONFIG") badge = `<span class="status-pill green">RENAMED</span>`;
 
       const binDisplayName = this.getBinDisplayNameById(log.binId);
@@ -2165,6 +2309,10 @@ class SmartWasteApp {
   }
 
   focusLiveBinOnMap() {
+    if (this.liveState.isAway) {
+      this.showToast("BIN-101 Away", "BIN-101 is offline / not at its installed location.", "info");
+      return;
+    }
     const liveBin = this.bins.find(b => b.id === LIVE_BIN_ID);
     if (!liveBin || !this.ensureRouteMap()) return;
     this.mapViewMode = "live";
@@ -2177,13 +2325,16 @@ class SmartWasteApp {
   fitAllBinsOnMap() {
     if (!this.ensureRouteMap()) return;
     this.mapViewMode = "all";
-    const points = this.bins.map(b => [b.lat, b.lng]);
+    const visibleBins = this.bins.filter(b => !(b.id === LIVE_BIN_ID && this.liveState.isAway));
+    const points = visibleBins.map(b => [b.lat, b.lng]);
     if (this.userLocation) {
       points.push([this.userLocation.lat, this.userLocation.lng]);
     } else {
       points.push([12.90680, 77.56545]);
     }
-    this.routeMap.fitBounds(L.latLngBounds(points), { padding: [45, 45], maxZoom: 17 });
+    if (points.length > 0) {
+      this.routeMap.fitBounds(L.latLngBounds(points), { padding: [45, 45], maxZoom: 17 });
+    }
   }
 
   applyMapAutoView() {
@@ -2195,7 +2346,7 @@ class SmartWasteApp {
     const liveBin = this.bins.find(b => b.id === LIVE_BIN_ID);
 
     if (!this.hasInitialMapFit) {
-      if (liveBin && this.liveState.gpsFix) {
+      if (liveBin && !this.liveState.isAway && this.liveState.gpsFix) {
         const refBin = this.bins.find(b => b.id !== LIVE_BIN_ID);
         const farFromCampus = refBin
           ? this.calculateDistanceMeters(liveBin.lat, liveBin.lng, refBin.lat, refBin.lng) > 1500
@@ -2213,7 +2364,7 @@ class SmartWasteApp {
       return;
     }
 
-    if (this.liveState.pendingLiveCenter && liveBin && this.mapViewMode !== "all" && this.mapViewMode !== "manual") {
+    if (this.liveState.pendingLiveCenter && liveBin && !this.liveState.isAway && this.mapViewMode !== "all" && this.mapViewMode !== "manual") {
       this.liveState.pendingLiveCenter = false;
       const targetZoom = Math.max(this.routeMap.getZoom() || 16, 16);
       this.routeMap.setView([liveBin.lat, liveBin.lng], targetZoom, { animate: true });
@@ -2253,12 +2404,25 @@ class SmartWasteApp {
 
   // Real Geographical Map Rendering (Leaflet + OpenStreetMap)
   drawCampusRouteMap() {
+    const isAway = Boolean(this.liveState.isAway);
+    if (this.mapLiveAwayNote) {
+      this.mapLiveAwayNote.style.display = isAway ? "block" : "none";
+    }
+    if (this.btnCenterLiveBin) {
+      this.btnCenterLiveBin.disabled = isAway;
+      this.btnCenterLiveBin.title = isAway
+        ? "BIN-101 is offline / not at its installed location"
+        : "Center map on BIN-101";
+    }
+
     const defaultDepot = { lat: 12.90680, lng: 77.56545, name: "Collection Depot" };
     const startLatLng = this.userLocation
       ? [this.userLocation.lat, this.userLocation.lng]
       : [defaultDepot.lat, defaultDepot.lng];
 
-    const criticalBins = this.bins.filter(b => this.getBinFillPercent(b) >= b.alertThresholdPct);
+    const criticalBins = this.bins.filter(
+      b => !(b.id === LIVE_BIN_ID && isAway) && this.getBinFillPercent(b) >= b.alertThresholdPct
+    );
 
     let totalPathDistance = 0;
     const routeLatLngs = [];
@@ -2301,9 +2465,19 @@ class SmartWasteApp {
     }
 
     this.bins.forEach(bin => {
+      const isLiveBin = bin.id === LIVE_BIN_ID;
+      if (isLiveBin && isAway) {
+        const existing = this.binMapMarkers[bin.id];
+        if (existing) {
+          this.routeMap.removeLayer(existing);
+          delete this.binMapMarkers[bin.id];
+          delete this.binMapMarkerKeys[bin.id];
+        }
+        return;
+      }
+
       const fill = this.getBinFillPercent(bin);
       const isCritical = fill >= bin.alertThresholdPct;
-      const isLiveBin = bin.id === LIVE_BIN_ID;
       const color = isCritical ? "#dc2626" : fill >= 60 ? "#d97706" : "#15803d";
       const size = isCritical ? 22 : 18;
       const pinClasses = [
