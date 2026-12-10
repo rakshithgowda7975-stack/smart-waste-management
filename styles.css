@@ -1765,6 +1765,337 @@ body {
   justify-content: center;
 }
 
+/* Refill Demo Bins Bar & Dropdown */
+.refill-bar {
+  display: flex;
+  align-items: center;
+  gap: 0.85rem;
+  flex-wrap: wrap;
+  margin-bottom: 1.25rem;
+}
+
+.refill-dropdown {
+  position: relative;
+  display: inline-block;
+}
+
+.refill-trigger {
+  border-color: var(--primary-border);
+  background: var(--bg-card);
+}
+
+.refill-menu {
+  position: absolute;
+  top: calc(100% + 6px);
+  left: 0;
+  min-width: 210px;
+  background: var(--bg-card);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  box-shadow: var(--shadow-lg);
+  padding: 0.35rem;
+  z-index: 90;
+  display: flex;
+  flex-direction: column;
+  gap: 0.2rem;
+}
+
+.refill-menu[hidden] {
+  display: none;
+}
+
+.refill-menu-item {
+  width: 100%;
+  min-height: 44px;
+  padding: 0.55rem 0.85rem;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-primary);
+  font-family: inherit;
+  font-size: 0.88rem;
+  font-weight: 600;
+  text-align: left;
+  cursor: pointer;
+  transition: background-color 0.14s ease, color 0.14s ease;
+}
+
+.refill-menu-item:hover,
+.refill-menu-item:focus-visible {
+  background: var(--primary-subtle);
+  color: var(--primary);
+  outline: none;
+}
+
+.refill-note {
+  font-size: 0.82rem;
+  color: var(--text-secondary);
+}
+
+/* 3D Campus Tab */
+.campus3d-shell {
+  background: var(--bg-card);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-lg);
+  overflow: hidden;
+  box-shadow: var(--shadow-sm);
+}
+
+.campus3d-controls {
+  background: var(--bg-soft);
+  border-bottom: 1px solid var(--border-subtle);
+  padding: 0.75rem 1rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.65rem;
+}
+
+.campus3d-control-group,
+.campus3d-fly-group {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  align-items: center;
+}
+
+.campus3d-fly-label {
+  font-size: 0.8rem;
+  font-weight: 700;
+  color: var(--text-secondary);
+  margin-right: 0.15rem;
+}
+
+.campus3d-fly-btn {
+  min-height: 44px;
+  padding: 0.4rem 0.75rem;
+  font-size: 0.82rem;
+}
+
+.campus3d-fly-btn.is-live {
+  border-color: var(--accent);
+  color: var(--accent-hover);
+}
+
+.campus3d-viewport {
+  position: relative;
+  width: 100%;
+  height: 580px;
+  background: linear-gradient(180deg, #e0f2fe 0%, #f0fdf4 100%);
+  overflow: hidden;
+  user-select: none;
+  touch-action: none;
+}
+
+.campus3d-canvas-host {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+
+.campus3d-canvas-host canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+.campus3d-labels-layer {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  overflow: hidden;
+  z-index: 4;
+}
+
+.campus3d-bin-label {
+  position: absolute;
+  transform: translate(-50%, -100%);
+  pointer-events: auto;
+  cursor: pointer;
+  background: rgba(255, 255, 255, 0.94);
+  border: 1.5px solid var(--border-strong);
+  border-radius: 999px;
+  padding: 0.25rem 0.6rem;
+  font-size: 0.74rem;
+  font-weight: 700;
+  color: #14261c;
+  box-shadow: 0 3px 10px rgba(15, 42, 26, 0.18);
+  white-space: nowrap;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  max-width: 210px;
+}
+
+.campus3d-bin-label-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.campus3d-bin-label.status-red {
+  border-color: #dc2626;
+}
+.campus3d-bin-label.status-amber {
+  border-color: #d97706;
+}
+.campus3d-bin-label.status-green {
+  border-color: #15803d;
+}
+
+.campus3d-bin-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  flex-shrink: 0;
+}
+
+.campus3d-live-pill {
+  background: #15803d;
+  color: #ffffff;
+  font-size: 0.65rem;
+  padding: 0.08rem 0.35rem;
+  border-radius: 999px;
+  letter-spacing: 0.03em;
+}
+
+.campus3d-bldg-label {
+  position: absolute;
+  transform: translate(-50%, -100%);
+  pointer-events: none;
+  background: rgba(20, 38, 28, 0.76);
+  color: #f8fafc;
+  font-size: 0.7rem;
+  font-weight: 600;
+  padding: 0.15rem 0.45rem;
+  border-radius: 6px;
+  white-space: nowrap;
+}
+
+.campus3d-building-tip {
+  position: absolute;
+  z-index: 8;
+  pointer-events: none;
+  background: rgba(20, 38, 28, 0.9);
+  color: #ffffff;
+  font-size: 0.78rem;
+  font-weight: 600;
+  padding: 0.32rem 0.6rem;
+  border-radius: 8px;
+  box-shadow: var(--shadow-md);
+  transform: translate(-50%, calc(-100% - 10px));
+  white-space: nowrap;
+}
+
+.campus3d-bin-card {
+  position: absolute;
+  top: 14px;
+  right: 14px;
+  z-index: 10;
+  width: min(290px, calc(100% - 28px));
+  background: var(--bg-card);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-md);
+  padding: 0.95rem 1rem;
+  box-shadow: var(--shadow-lg);
+}
+
+.campus3d-bin-card-top {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 0.5rem;
+}
+
+.campus3d-bin-card-id {
+  font-family: var(--font-mono);
+  font-size: 0.72rem;
+  font-weight: 700;
+  color: var(--accent);
+}
+
+.campus3d-bin-card-name {
+  font-size: 0.98rem;
+  font-weight: 700;
+  color: var(--text-primary);
+  margin-top: 0.1rem;
+}
+
+.campus3d-card-close {
+  background: transparent;
+  border: 1px solid transparent;
+  color: var(--text-muted);
+  min-width: 44px;
+  min-height: 44px;
+  border-radius: var(--radius-sm);
+  font-size: 1.25rem;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  margin: -0.35rem -0.35rem 0 0;
+}
+
+.campus3d-card-close:hover {
+  background: var(--bg-soft);
+  color: var(--text-primary);
+}
+
+.campus3d-bin-card-loc {
+  font-size: 0.82rem;
+  color: var(--text-secondary);
+  margin-top: 0.25rem;
+}
+
+.campus3d-bin-card-stats {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  margin-top: 0.7rem;
+  padding-top: 0.6rem;
+  border-top: 1px solid var(--border-subtle);
+}
+
+.campus3d-card-fill {
+  font-size: 1.35rem;
+  font-weight: 800;
+  color: var(--text-primary);
+}
+
+.campus3d-overlay-msg {
+  position: absolute;
+  inset: 0;
+  z-index: 12;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  padding: 1.5rem;
+  background: rgba(245, 249, 246, 0.9);
+  color: var(--text-primary);
+  font-weight: 600;
+  font-size: 0.95rem;
+}
+
+.campus3d-overlay-msg[hidden] {
+  display: none;
+}
+
+.campus3d-credit {
+  position: absolute;
+  left: 10px;
+  bottom: 10px;
+  z-index: 6;
+  background: rgba(255, 255, 255, 0.86);
+  color: #334155;
+  font-size: 0.72rem;
+  font-weight: 600;
+  padding: 0.22rem 0.55rem;
+  border-radius: 6px;
+  border: 1px solid rgba(15, 42, 26, 0.12);
+  pointer-events: none;
+}
+
 /* Footer */
 .app-footer {
   background: var(--bg-surface);
@@ -1808,6 +2139,9 @@ body {
   .map-viewport {
     height: 360px;
   }
+  .campus3d-viewport {
+    height: 460px;
+  }
   .map-key {
     bottom: 8px;
     left: 8px;
@@ -1844,6 +2178,12 @@ body {
   .nav-item {
     padding: 0.5rem 0.6rem;
     font-size: 0.84rem;
+  }
+  .nav-item:last-child:nth-child(odd) {
+    grid-column: span 2;
+  }
+  .campus3d-viewport {
+    height: 410px;
   }
   .filter-bar {
     width: 100%;

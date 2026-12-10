@@ -305,6 +305,7 @@ class SmartWasteApp {
   }
 
   getBinDisplayNameById(binId) {
+    if (binId === "DEMO") return "Demo Bins";
     const bin = this.bins.find(b => b.id === binId);
     if (bin) return bin.name;
     if (this.savedBinNames[binId]) return this.savedBinNames[binId];
@@ -527,6 +528,10 @@ class SmartWasteApp {
     this.btnDemoTagGps = document.getElementById("btnDemoTagGps");
     this.chkAllowAnyGps = document.getElementById("chkAllowAnyGps");
     this.mapLiveAwayNote = document.getElementById("mapLiveAwayNote");
+
+    this.refillDropdown = document.getElementById("refillDropdown");
+    this.btnRefillDemoBins = document.getElementById("btnRefillDemoBins");
+    this.refillMenu = document.getElementById("refillMenu");
 
     this.simBinSelect = document.getElementById("simBinSelect");
     this.simDistanceSlider = document.getElementById("simDistanceSlider");
@@ -797,6 +802,41 @@ class SmartWasteApp {
         this.logs = [];
         this.saveLogs();
         this.renderLogs();
+      });
+    }
+
+    if (this.btnRefillDemoBins && this.refillMenu) {
+      const closeRefillMenu = () => {
+        this.refillMenu.hidden = true;
+        this.btnRefillDemoBins.setAttribute("aria-expanded", "false");
+      };
+
+      this.btnRefillDemoBins.addEventListener("click", (e) => {
+        e.stopPropagation();
+        const isOpen = !this.refillMenu.hidden;
+        this.refillMenu.hidden = isOpen;
+        this.btnRefillDemoBins.setAttribute("aria-expanded", isOpen ? "false" : "true");
+      });
+
+      this.refillMenu.querySelectorAll("[data-refill-mode]").forEach(item => {
+        item.addEventListener("click", () => {
+          const mode = item.getAttribute("data-refill-mode");
+          closeRefillMenu();
+          this.refillDemoBins(mode);
+        });
+      });
+
+      document.addEventListener("click", (e) => {
+        if (!this.refillMenu.hidden && this.refillDropdown && !this.refillDropdown.contains(e.target)) {
+          closeRefillMenu();
+        }
+      });
+
+      document.addEventListener("keydown", (e) => {
+        if (e.key === "Escape" && !this.refillMenu.hidden) {
+          closeRefillMenu();
+          this.btnRefillDemoBins.focus();
+        }
       });
     }
   }
@@ -1157,6 +1197,104 @@ class SmartWasteApp {
         this.drawCampusRouteMap();
       });
     }
+
+    if (window.ecoCampus3d && typeof window.ecoCampus3d.setTabActive === "function") {
+      window.ecoCampus3d.setTabActive(tabId === "tabCampus3d", this.get3dSnapshot());
+    }
+  }
+
+  get3dSnapshot() {
+    const isAway = Boolean(this.liveState.isAway);
+    const liveBinVisible = this.isLiveNodeOnline() && !isAway;
+    return {
+      liveBinVisible,
+      isAway,
+      gpsFix: Boolean(this.liveState.gpsFix),
+      bins: this.bins.map(b => {
+        const fillPercent = this.getBinFillPercent(b);
+        return {
+          id: b.id,
+          name: b.name,
+          location: b.location,
+          lat: b.lat,
+          lng: b.lng,
+          fillPercent,
+          alertThresholdPct: b.alertThresholdPct,
+          status: b.status,
+          isLiveBin: b.id === LIVE_BIN_ID
+        };
+      })
+    };
+  }
+
+  generateRandomDemoFillLevels(count) {
+    const used = new Set();
+    const low = 20 + Math.floor(Math.random() * 19); // 20..38 (< 40)
+    used.add(low);
+    const high = 80 + Math.floor(Math.random() * 21); // 80..100 (>= 80)
+    used.add(high);
+
+    const levels = [low, high];
+    while (levels.length < count) {
+      const candidate = 20 + Math.floor(Math.random() * 81);
+      if (!used.has(candidate)) {
+        used.add(candidate);
+        levels.push(candidate);
+      }
+    }
+    for (let i = levels.length - 1; i > 0; i--) {
+      const j = Math.floor(Math.random() * (i + 1));
+      [levels[i], levels[j]] = [levels[j], levels[i]];
+    }
+    return levels;
+  }
+
+  fillPercentToDistanceCm(bin, fillPct) {
+    const emptyDist = bin.heightCm;
+    const fullDist = typeof bin.fullDistanceCm === "number" ? bin.fullDistanceCm : 0;
+    const span = emptyDist - fullDist;
+    if (span <= 0) return emptyDist;
+    const clampedPct = Math.max(0, Math.min(100, fillPct));
+    return Math.round((emptyDist - (clampedPct / 100) * span) * 10) / 10;
+  }
+
+  refillDemoBins(mode) {
+    const demoBins = this.bins.filter(b => b.id !== LIVE_BIN_ID);
+    if (demoBins.length === 0) return;
+
+    let targetLevels;
+    let modeLabel;
+    if (mode === "random") {
+      targetLevels = this.generateRandomDemoFillLevels(demoBins.length);
+      modeLabel = "Random levels";
+    } else if (mode === "50") {
+      targetLevels = demoBins.map(() => 50);
+      modeLabel = "All 50%";
+    } else if (mode === "80") {
+      targetLevels = demoBins.map(() => 80);
+      modeLabel = "All 80%";
+    } else if (mode === "100") {
+      targetLevels = demoBins.map(() => 100);
+      modeLabel = "All 100% (full)";
+    } else {
+      return;
+    }
+
+    demoBins.forEach((bin, idx) => {
+      bin.cooldownSecondsRemaining = 0;
+      bin.lastAlertTime = null;
+      bin.manualPickupRequested = false;
+      const distanceCm = this.fillPercentToDistanceCm(bin, targetLevels[idx]);
+      this.processSensorReading(bin.id, distanceCm, {
+        suppressLog: true,
+        suppressDispatchToast: true
+      });
+    });
+
+    const summary = demoBins.map(b => `${b.id}: ${this.getBinFillPercent(b)}%`).join(", ");
+    this.addLog("REFILL", "DEMO", `Demo bins refilled (${modeLabel}) — ${summary}.`);
+    this.syncSimulatorWithSelectedBin();
+    this.showToast("Demo bins refilled", `${modeLabel} applied to BIN-102 through BIN-106.`, "success");
   }
 
   getSelectedBin() {
@@ -1292,65 +1430,77 @@ class SmartWasteApp {
     const bin = this.bins.find(b => b.id === binId);
     if (!bin) return;
     const isLiveAway = bin.id === LIVE_BIN_ID && this.liveState.isAway;
-    const { suppressAlertNotification = false } = options;
+    const {
+      suppressAlertNotification = false,
+      suppressLog = false,
+      suppressDispatchToast = false
+    } = options;
 
     const calc = this.validateAndCalculate(bin, rawDistance);
     bin.currentDistanceCm = calc.correctedDistance;
     bin.status = calc.status;
 
     if (!isLiveAway) {
-      if (!calc.isValid) {
-        this.addLog(
-          "FILTER",
-          bin.id,
-          `Echo boundary correction: raw ${rawDistance} cm adjusted to ${calc.correctedDistance} cm.`
-        );
-      } else if (bin.id === LIVE_BIN_ID) {
-        const nowMs = Date.now();
-        const fillDelta =
-          this.liveState.lastLoggedFillPct === null
-            ? Infinity
-            : Math.abs(calc.fillPercent - this.liveState.lastLoggedFillPct);
-        const timeElapsed = nowMs - this.liveState.lastLogTimeMs >= 60000;
-        if (fillDelta >= 5 || timeElapsed) {
-          this.liveState.lastLogTimeMs = nowMs;
-          this.liveState.lastLoggedFillPct = calc.fillPercent;
+      if (!suppressLog) {
+        if (!calc.isValid) {
+          this.addLog(
+            "FILTER",
+            bin.id,
+            `Echo boundary correction: raw ${rawDistance} cm adjusted to ${calc.correctedDistance} cm.`
+          );
+        } else if (bin.id === LIVE_BIN_ID) {
+          const nowMs = Date.now();
+          const fillDelta =
+            this.liveState.lastLoggedFillPct === null
+              ? Infinity
+              : Math.abs(calc.fillPercent - this.liveState.lastLoggedFillPct);
+          const timeElapsed = nowMs - this.liveState.lastLogTimeMs >= 60000;
+          if (fillDelta >= 5 || timeElapsed) {
+            this.liveState.lastLogTimeMs = nowMs;
+            this.liveState.lastLoggedFillPct = calc.fillPercent;
+            this.addLog(
+              "TELEMETRY",
+              bin.id,
+              `Live ESP32 ping: ${calc.correctedDistance} cm distance, volumetric capacity ${calc.fillPercent}%.`
+            );
+          }
+        } else {
           this.addLog(
             "TELEMETRY",
             bin.id,
-            `Live ESP32 ping: ${calc.correctedDistance} cm distance, volumetric capacity ${calc.fillPercent}%.`
+            `Ping registered: ${calc.correctedDistance} cm distance, volumetric capacity ${calc.fillPercent}%.`
           );
         }
-      } else {
-        this.addLog(
-          "TELEMETRY",
-          bin.id,
-          `Ping registered: ${calc.correctedDistance} cm distance, volumetric capacity ${calc.fillPercent}%.`
-        );
       }
 
       if (calc.fillPercent < bin.alertThresholdPct) {
         if (bin.cooldownSecondsRemaining > 0) {
           bin.cooldownSecondsRemaining = 0;
           bin.lastAlertTime = null;
-          this.addLog(
-            "RESET",
-            bin.id,
-            `Capacity normalized (${calc.fillPercent}% < ${bin.alertThresholdPct}%). Hysteresis timer reset to zero.`
-          );
+          if (!suppressLog) {
+            this.addLog(
+              "RESET",
+              bin.id,
+              `Capacity normalized (${calc.fillPercent}% < ${bin.alertThresholdPct}%). Hysteresis timer reset to zero.`
+            );
+          }
         }
       } else if (!suppressAlertNotification) {
         if (bin.cooldownSecondsRemaining > 0) {
-          this.addLog(
-            "HYSTERESIS",
-            bin.id,
-            `Notification suppressed for ${bin.name} (${bin.id}) (${this.formatTime(bin.cooldownSecondsRemaining)} remaining on debounce).`
-          );
-          this.showToast(
-            "Alert Cooldown Active",
-            `${bin.name} is at ${calc.fillPercent}%, but repeat alert is paused by the 60-minute cooldown.`,
-            "warning"
-          );
+          if (!suppressLog) {
+            this.addLog(
+              "HYSTERESIS",
+              bin.id,
+              `Notification suppressed for ${bin.name} (${bin.id}) (${this.formatTime(bin.cooldownSecondsRemaining)} remaining on debounce).`
+            );
+          }
+          if (!suppressDispatchToast) {
+            this.showToast(
+              "Alert Cooldown Active",
+              `${bin.name} is at ${calc.fillPercent}%, but repeat alert is paused by the 60-minute cooldown.`,
+              "warning"
+            );
+          }
         } else {
           bin.cooldownSecondsRemaining = this.cooldownDuration;
           bin.lastAlertTime = Date.now();
@@ -1367,17 +1517,21 @@ class SmartWasteApp {
           };
 
           this.alerts.unshift(alertPayload);
-          this.addLog(
-            "DISPATCH",
-            bin.id,
-            `DISPATCH ISSUED: ${bin.name} breached ${bin.alertThresholdPct}% setpoint (Current: ${calc.fillPercent}%). Assigned to ${bin.cleanerAssigned}.`
-          );
+          if (!suppressLog) {
+            this.addLog(
+              "DISPATCH",
+              bin.id,
+              `DISPATCH ISSUED: ${bin.name} breached ${bin.alertThresholdPct}% setpoint (Current: ${calc.fillPercent}%). Assigned to ${bin.cleanerAssigned}.`
+            );
+          }
 
-          this.showToast(
-            `Pickup Needed: ${bin.name}`,
-            `${bin.name} reached ${calc.fillPercent}%. Task assigned to ${bin.cleanerAssigned.split(" ")[0]}.`,
-            "danger"
-          );
+          if (!suppressDispatchToast) {
+            this.showToast(
+              `Pickup Needed: ${bin.name}`,
+              `${bin.name} reached ${calc.fillPercent}%. Task assigned to ${bin.cleanerAssigned.split(" ")[0]}.`,
+              "danger"
+            );
+          }
         }
       }
     }
@@ -1727,6 +1881,9 @@ class SmartWasteApp {
       this.renderBinsGrid();
       this.renderCleanerAlerts();
       this.drawCampusRouteMap();
+      if (window.ecoCampus3d && typeof window.ecoCampus3d.syncData === "function") {
+        window.ecoCampus3d.syncData(this.get3dSnapshot());
+      }
     }
   }
 
@@ -1846,6 +2003,9 @@ class SmartWasteApp {
     this.renderCleanerAlerts();
     this.renderLogs();
     this.drawCampusRouteMap();
+    if (window.ecoCampus3d && typeof window.ecoCampus3d.syncData === "function") {
+      window.ecoCampus3d.syncData(this.get3dSnapshot());
+    }
   }
 
   renderStats() {
@@ -2255,6 +2415,7 @@ class SmartWasteApp {
       else if (log.type === "SERVICE") badge = `<span class="status-pill green">EMPTIED</span>`;
       else if (log.type === "CALIBRATION") badge = `<span class="status-pill grey">GPS</span>`;
       else if (log.type === "LOCATION") badge = `<span class="status-pill grey">LOCATION</span>`;
+      else if (log.type === "REFILL") badge = `<span class="status-pill amber">REFILL</span>`;
       else if (log.type === "CONFIG") badge = `<span class="status-pill green">RENAMED</span>`;
 
       const binDisplayName = this.getBinDisplayNameById(log.binId);

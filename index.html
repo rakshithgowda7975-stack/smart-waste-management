@@ -109,6 +109,14 @@
         </svg>
         <span>Sensor Check</span>
       </button>
+      <button class="nav-item" data-tab="tabCampus3d" type="button">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M12 2L2 7l10 5 10-5-10-5z"></path>
+          <path d="M2 17l10 5 10-5"></path>
+          <path d="M2 12l10 5 10-5"></path>
+        </svg>
+        <span>3D Campus</span>
+      </button>
     </div>
   </nav>
 
@@ -181,6 +189,36 @@
             </svg>
           </div>
         </div>
+      </div>
+
+      <!-- Refill Demo Bins Bar (near summary cards) -->
+      <div class="refill-bar">
+        <div class="refill-dropdown" id="refillDropdown">
+          <button
+            id="btnRefillDemoBins"
+            class="btn btn-secondary refill-trigger"
+            type="button"
+            aria-haspopup="true"
+            aria-expanded="false"
+            aria-controls="refillMenu"
+          >
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <polyline points="23 4 23 10 17 10"></polyline>
+              <path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"></path>
+            </svg>
+            <span>Refill demo bins</span>
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <polyline points="6 9 12 15 18 9"></polyline>
+            </svg>
+          </button>
+          <div id="refillMenu" class="refill-menu" role="menu" aria-label="Refill demo bins options" hidden>
+            <button class="refill-menu-item" type="button" role="menuitem" data-refill-mode="random">Random levels</button>
+            <button class="refill-menu-item" type="button" role="menuitem" data-refill-mode="50">All 50%</button>
+            <button class="refill-menu-item" type="button" role="menuitem" data-refill-mode="80">All 80%</button>
+            <button class="refill-menu-item" type="button" role="menuitem" data-refill-mode="100">All 100% (full)</button>
+          </div>
+        </div>
+        <span class="refill-note">Updates demo bins BIN-102 to BIN-106 only (never BIN-101)</span>
       </div>
 
       <!-- Reduce, Reuse, Recycle Strip -->
@@ -634,6 +672,66 @@
       </div>
     </section>
 
+    <!-- ========================================== -->
+    <!-- TAB 5: 3D CAMPUS                           -->
+    <!-- ========================================== -->
+    <section id="tabCampus3d" class="tab-pane">
+      <div class="panel-header">
+        <div>
+          <h2 class="panel-title">3D Campus View</h2>
+          <p class="panel-subtitle">
+            Interactive 3D view of Dayananda Sagar College of Engineering (DSCE) and live bin fill levels. Drag to rotate, scroll or pinch to zoom, right-drag or two fingers to pan.
+          </p>
+        </div>
+      </div>
+
+      <div class="campus3d-shell">
+        <!-- Control Bar -->
+        <div class="campus3d-controls">
+          <div class="campus3d-control-group">
+            <button id="btn3dResetView" class="btn btn-secondary" type="button">Reset view</button>
+            <button id="btn3dAutoRotate" class="btn btn-secondary" type="button" aria-pressed="false">Auto-rotate: Off</button>
+            <button id="btn3dDayNight" class="btn btn-secondary" type="button" aria-pressed="false">Evening</button>
+          </div>
+          <div class="campus3d-fly-group" id="campus3dFlyButtons" aria-label="Fly to bin controls">
+            <!-- Populated dynamically per visible bin -->
+          </div>
+        </div>
+
+        <!-- 3D Viewport -->
+        <div id="campus3dViewport" class="campus3d-viewport" role="region" aria-label="3D Campus Map">
+          <div id="campus3dCanvasHost" class="campus3d-canvas-host"></div>
+          <div id="campus3dLabelsLayer" class="campus3d-labels-layer" aria-hidden="true"></div>
+          <div id="campus3dBuildingTip" class="campus3d-building-tip" hidden></div>
+
+          <div id="campus3dBinCard" class="campus3d-bin-card" hidden>
+            <div class="campus3d-bin-card-top">
+              <div>
+                <div class="campus3d-bin-card-id" id="campus3dCardId">BIN-102</div>
+                <h3 class="campus3d-bin-card-name" id="campus3dCardName">Bin Name</h3>
+              </div>
+              <button id="btn3dCloseCard" class="campus3d-card-close" type="button" aria-label="Close bin details">&times;</button>
+            </div>
+            <div class="campus3d-bin-card-loc" id="campus3dCardLoc">Location</div>
+            <div class="campus3d-bin-card-stats">
+              <span class="campus3d-card-fill" id="campus3dCardFill">0%</span>
+              <span class="status-pill green" id="campus3dCardStatus">OK</span>
+            </div>
+          </div>
+
+          <div id="campus3dLoading" class="campus3d-overlay-msg">
+            Loading 3D campus map...
+          </div>
+
+          <div id="campus3dFallback" class="campus3d-overlay-msg" hidden>
+            WebGL is not available on this device or browser, so the 3D Campus view cannot be displayed. Please use the 2D Map tab instead.
+          </div>
+
+          <div class="campus3d-credit">Map data &copy; OpenStreetMap contributors</div>
+        </div>
+      </div>
+    </section>
+
   </main>
 
   <!-- Footer -->
@@ -643,6 +741,7 @@
 
   <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" crossorigin=""></script>
   <script src="app.js"></script>
+  <script type="module" src="campus3d.js"></script>
   <script>
     if ('serviceWorker' in navigator) {
       window.addEventListener('load', () => {

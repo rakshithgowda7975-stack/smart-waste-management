@@ -1,10 +1,15 @@
-const CACHE_NAME = "ecopulse-v6";
-const NETWORK_FIRST_PATHS = new Set(["/", "/index.html", "/app.js", "/styles.css"]);
+const CACHE_NAME = "ecopulse-v7";
+const NETWORK_FIRST_PATHS = new Set(["/", "/index.html", "/app.js", "/styles.css", "/campus3d.js"]);
 const ASSETS = [
   "/",
   "/index.html",
   "/styles.css",
   "/app.js",
+  "/campus3d.js",
+  "/campus-osm.json",
+  "/vendor/three/three.module.min.js",
+  "/vendor/three/OrbitControls.js",
+  "/vendor/three/BufferGeometryUtils.js",
   "/manifest.json",
   "/icon-192.png",
   "/icon-512.png"
