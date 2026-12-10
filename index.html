@@ -75,7 +75,7 @@
     </div>
   </header>
 
-  <!-- Navigation Bar (4 clear tabs) -->
+  <!-- Navigation Bar (5 clear tabs) -->
   <nav class="app-nav" aria-label="Main sections">
     <div class="nav-inner">
       <button class="nav-item active" data-tab="tabDashboard" type="button">
@@ -108,6 +108,14 @@
           <polyline points="22 12 18 12 15 21 9 3 6 12 2 12"></polyline>
         </svg>
         <span>Sensor Check</span>
+      </button>
+      <button class="nav-item" data-tab="tabHowItWorks" type="button">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M12 2L2 7l10 5 10-5-10-5z"></path>
+          <path d="M2 17l10 5 10-5"></path>
+          <path d="M2 12l10 5 10-5"></path>
+        </svg>
+        <span>How It Works</span>
       </button>
     </div>
   </nav>
@@ -181,6 +189,36 @@
             </svg>
           </div>
         </div>
+      </div>
+
+      <!-- Refill Demo Bins Bar (near summary cards) -->
+      <div class="refill-bar">
+        <div class="refill-dropdown" id="refillDropdown">
+          <button
+            id="btnRefillDemoBins"
+            class="btn btn-secondary refill-trigger"
+            type="button"
+            aria-haspopup="true"
+            aria-expanded="false"
+            aria-controls="refillMenu"
+          >
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <polyline points="23 4 23 10 17 10"></polyline>
+              <path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"></path>
+            </svg>
+            <span>Refill demo bins</span>
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <polyline points="6 9 12 15 18 9"></polyline>
+            </svg>
+          </button>
+          <div id="refillMenu" class="refill-menu" role="menu" aria-label="Refill demo bins options" hidden>
+            <button class="refill-menu-item" type="button" role="menuitem" data-refill-mode="random">Random levels</button>
+            <button class="refill-menu-item" type="button" role="menuitem" data-refill-mode="50">All 50%</button>
+            <button class="refill-menu-item" type="button" role="menuitem" data-refill-mode="80">All 80%</button>
+            <button class="refill-menu-item" type="button" role="menuitem" data-refill-mode="100">All 100% (full)</button>
+          </div>
+        </div>
+        <span class="refill-note">Updates demo bins BIN-102 to BIN-106 only (never BIN-101)</span>
       </div>
 
       <!-- Reduce, Reuse, Recycle Strip -->
@@ -337,13 +375,6 @@
             <select id="demoGpsBinSelect" class="filter-select"></select>
             <button id="btnDemoTagGps" class="btn btn-secondary" type="button">Set GPS</button>
           </div>
-          <label class="fast-cooldown-row" for="chkAllowAnyGps">
-            <div>
-              <div class="fast-cooldown-title" style="color:var(--text-primary);">Test mode: accept live GPS from anywhere</div>
-              <div class="fast-cooldown-desc">Skips the 500 m installed location check for BIN-101 so you can test live GPS away from campus.</div>
-            </div>
-            <input type="checkbox" id="chkAllowAnyGps" class="fast-cooldown-chk">
-          </label>
         </div>
       </details>
     </section>
@@ -375,9 +406,6 @@
             <button class="btn btn-secondary" id="btnFitAllBins" type="button" title="Show all bins together on the map">Fit All</button>
             <button class="btn btn-primary" id="btnAcquireGPS" type="button" title="Use your device GPS on the map">Use My Location</button>
           </div>
-        </div>
-        <div id="mapLiveAwayNote" class="map-away-note" style="display:none;">
-          BIN-101 is offline / not at its installed location
         </div>
 
         <div class="map-viewport">
@@ -634,6 +662,176 @@
       </div>
     </section>
 
+    <!-- ========================================== -->
+    <!-- TAB 5: HOW IT WORKS                        -->
+    <!-- ========================================== -->
+    <section id="tabHowItWorks" class="tab-pane">
+      <div class="panel-header">
+        <div>
+          <h2 class="panel-title">How It Works</h2>
+          <p class="panel-subtitle">
+            Explore the inside of smart bin BIN-101 in 3D: ultrasonic sensing, voltage protection, GPS tracking, and live cloud alerts.
+          </p>
+        </div>
+      </div>
+
+      <div class="hiw-layout">
+        <!-- 3D Scene Stage -->
+        <div class="hiw-stage-card">
+          <div class="hiw-controls">
+            <div class="hiw-control-buttons">
+              <button id="btnHiwPlaySteps" class="btn btn-primary" type="button" aria-pressed="false">
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+                  <polygon points="6 4 20 12 6 20 6 4"></polygon>
+                </svg>
+                <span>Play step-by-step</span>
+              </button>
+              <button id="btnHiwResetView" class="btn btn-secondary" type="button">Reset view</button>
+            </div>
+
+            <label class="hiw-live-switch" for="chkHiwUseLive">
+              <input type="checkbox" id="chkHiwUseLive" class="hiw-switch-input">
+              <span class="hiw-switch-track" aria-hidden="true"></span>
+              <span class="hiw-switch-label">Use live BIN-101 data</span>
+              <span id="hiwLiveStatusPill" class="hiw-live-pill offline">Demo</span>
+            </label>
+          </div>
+
+          <div class="hiw-slider-bar">
+            <div class="hiw-slider-head">
+              <label for="hiwFillSlider" class="hiw-slider-label">Fill the bin</label>
+              <span id="hiwSliderFillBadge" class="hiw-slider-badge">35%</span>
+            </div>
+            <input type="range" id="hiwFillSlider" class="range-slider" min="0" max="100" step="1" value="35">
+          </div>
+
+          <div id="hiwViewport" class="hiw-viewport" role="region" aria-label="Interactive 3D Smart Dustbin">
+            <div id="hiwCanvasHost" class="hiw-canvas-host"></div>
+            <div id="hiwLabelsLayer" class="hiw-labels-layer"></div>
+
+            <div id="hiwFallback" class="hiw-overlay-msg" hidden>
+              WebGL is not available on this browser or device, so the 3D dustbin view cannot be shown. You can still use the fill slider, live calculations, and 6-step explanation here.
+            </div>
+
+            <div class="hiw-touch-hint">Drag to rotate &bull; Pinch/scroll to zoom &bull; Tap any part</div>
+          </div>
+
+          <div id="hiwStepBanner" class="hiw-step-banner" hidden>
+            <div class="hiw-step-banner-tag" id="hiwStepBannerTag">Step 1 of 6</div>
+            <div class="hiw-step-banner-title" id="hiwStepBannerTitle">Trigger pulse (10 &mu;s)</div>
+            <div class="hiw-step-banner-desc" id="hiwStepBannerDesc"></div>
+          </div>
+
+          <div id="hiwPartCard" class="hiw-part-card" hidden>
+            <div class="hiw-part-card-head">
+              <div>
+                <div class="hiw-part-card-kicker">Hardware Component</div>
+                <h3 class="hiw-part-card-title" id="hiwPartCardTitle">HC-SR04 Ultrasonic Sensor</h3>
+              </div>
+              <button id="btnHiwClosePart" class="hiw-part-close" type="button" aria-label="Close part description">&times;</button>
+            </div>
+            <p class="hiw-part-card-desc" id="hiwPartCardDesc"></p>
+          </div>
+        </div>
+
+        <!-- Live Telemetry & Formula Info Panel -->
+        <aside class="hiw-info-panel" aria-label="Live sensor calculations and steps">
+          <div class="hiw-card">
+            <h3 class="hiw-card-title">Live Sensor Math</h3>
+            <div class="hiw-metrics-grid">
+              <div class="hiw-metric-box">
+                <span class="hiw-metric-label">Distance</span>
+                <strong class="hiw-metric-val" id="hiwValDistance">20.6 cm</strong>
+              </div>
+              <div class="hiw-metric-box">
+                <span class="hiw-metric-label">Echo time</span>
+                <strong class="hiw-metric-val" id="hiwValEchoTime">1201 &mu;s</strong>
+                <span class="hiw-metric-sub">distance &times; 2 / 0.0343</span>
+              </div>
+              <div class="hiw-metric-box hiw-metric-fill">
+                <span class="hiw-metric-label">Fill %</span>
+                <strong class="hiw-metric-val" id="hiwValFillPct">35%</strong>
+                <span class="hiw-metric-sub" id="hiwValStatusText">OK (&lt; 60%)</span>
+              </div>
+            </div>
+
+            <div class="hiw-formula-panel">
+              <div class="hiw-formula-code">Fill % = (29.5 &minus; distance) / (29.5 &minus; 4) &times; 100</div>
+              <div id="hiwFormulaLive" class="hiw-formula-live">(29.5 &minus; 20.6) / (29.5 &minus; 4) &times; 100 = <strong>35%</strong></div>
+              <div class="hiw-cal-pills">
+                <span class="hiw-cal-pill"><strong>29.5 cm</strong> = empty (0%)</span>
+                <span class="hiw-cal-pill"><strong>4 cm</strong> = full (100%)</span>
+                <span class="hiw-cal-pill hiw-cal-pill-alert"><strong>85%</strong> = BIN-101 alert</span>
+              </div>
+            </div>
+          </div>
+
+          <div class="hiw-card">
+            <div class="hiw-steps-head">
+              <h3 class="hiw-card-title">6-Step Sensing Cycle</h3>
+              <span class="hiw-steps-hint">Tap a step or press Play</span>
+            </div>
+            <ol class="hiw-steps-list" id="hiwStepsList">
+              <li class="hiw-step-item" data-hiw-step="1">
+                <button type="button" class="hiw-step-btn">
+                  <span class="hiw-step-num">1</span>
+                  <span class="hiw-step-copy">
+                    <strong>Trigger pulse (10 &mu;s)</strong>
+                    <span>ESP32 pulses TRIG to start a measurement.</span>
+                  </span>
+                </button>
+              </li>
+              <li class="hiw-step-item" data-hiw-step="2">
+                <button type="button" class="hiw-step-btn">
+                  <span class="hiw-step-num">2</span>
+                  <span class="hiw-step-copy">
+                    <strong>Sound travels at 343 m/s</strong>
+                    <span>40 kHz sound waves travel down to the waste surface.</span>
+                  </span>
+                </button>
+              </li>
+              <li class="hiw-step-item" data-hiw-step="3">
+                <button type="button" class="hiw-step-btn">
+                  <span class="hiw-step-num">3</span>
+                  <span class="hiw-step-copy">
+                    <strong>Echo returns</strong>
+                    <span>Wave bounces up; 1K + 2.2K divider protects the 3.3 V ESP32 pin.</span>
+                  </span>
+                </button>
+              </li>
+              <li class="hiw-step-item" data-hiw-step="4">
+                <button type="button" class="hiw-step-btn">
+                  <span class="hiw-step-num">4</span>
+                  <span class="hiw-step-copy">
+                    <strong>Time becomes distance</strong>
+                    <span>Echo duration &times; 0.0343 / 2 gives distance in cm.</span>
+                  </span>
+                </button>
+              </li>
+              <li class="hiw-step-item" data-hiw-step="5">
+                <button type="button" class="hiw-step-btn">
+                  <span class="hiw-step-num">5</span>
+                  <span class="hiw-step-copy">
+                    <strong>Distance becomes fill %</strong>
+                    <span>Mapped between 29.5 cm empty and 4 cm full.</span>
+                  </span>
+                </button>
+              </li>
+              <li class="hiw-step-item" data-hiw-step="6">
+                <button type="button" class="hiw-step-btn">
+                  <span class="hiw-step-num">6</span>
+                  <span class="hiw-step-copy">
+                    <strong>Cloud sync &amp; 85% alert</strong>
+                    <span>ESP32 uploads fill &amp; GPS via Wi-Fi; dashboard alerts at 85%.</span>
+                  </span>
+                </button>
+              </li>
+            </ol>
+          </div>
+        </aside>
+      </div>
+    </section>
+
   </main>
 
   <!-- Footer -->
@@ -643,6 +841,7 @@
 
   <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" crossorigin=""></script>
   <script src="app.js"></script>
+  <script type="module" src="howitworks3d.js"></script>
   <script>
     if ('serviceWorker' in navigator) {
       window.addEventListener('load', () => {
