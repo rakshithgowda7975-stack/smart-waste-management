@@ -16,6 +16,7 @@ const THEME_STORAGE_KEY = "ecopulse_theme";
 
 const LIVE_BIN_HEIGHT_CM = 29.5;
 const LIVE_BIN_FULL_DISTANCE_CM = 4;
+const LIVE_EMPTY_TOLERANCE_CM = 1.0;
 const LIVE_BIN_ALERT_THRESHOLD_PCT = 85;
 const LIVE_OFFLINE_TIMEOUT_MS = 45000;
 const LAST_LIVE_GPS_STORAGE_KEY = "ecopulse_bin101_last_gps_v1";
@@ -23,6 +24,11 @@ const EMPTY_THRESHOLD_PCT = 20;
 const POLL_MS = 3000;
 const CLEARANCE_WAIT_MS = 8000;
 const CLEARANCE_POLL_MS = 1500;
+const PUSH_NOTIFIED_STATE_KEY = "ecopulse_push_notified_v1";
+const PUSH_TOKENS_BASE_URL = "https://smart-dustbin-demo-default-rtdb.firebaseio.com/notifications/tokens";
+const IOS_INSTALL_DISMISSED_KEY = "ecopulse_ios_install_dismissed_v1";
+const NOTIF_BANNER_DISMISSED_KEY = "ecopulse_notif_banner_dismissed_v1";
+const FCM_DEVICE_ID_KEY = "ecopulse_fcm_device_id_v1";
 
 const DEFAULT_BINS = [
   {
@@ -172,7 +178,6 @@ class SmartWasteApp {
     this.bins = this.loadBins();
     this.logs = this.loadLogs();
     this.alerts = [];
-    this.soundEnabled = true;
     this.autoSimulate = false;
     this.fastCooldownMode = false;
     this.cooldownDuration = 3600; // 1-hour debounce standard
@@ -191,14 +196,26 @@ class SmartWasteApp {
     this.mapViewMode = "auto";
     this.hasInitialMapFit = false;
 
-    this.initAudio();
     this.initElements();
     this.syncThemeUI();
+    this.deferredInstallPrompt = null;
+    this.swRegistration = null;
+    this.highlightedBinId = null;
+    this.highlightClearTimer = null;
+    this.pendingDeepLinkBinId = this.readBinIdFromUrl();
+    this.pushNotifiedState = this.loadPushNotifiedState();
+    this.introCompleted = !(window.ecoIntroController && !window.ecoIntroController.finished);
     this.bindEvents();
+    this.initPwaInstall();
+    this.initPushNotifications();
     this.startCooldownInterval();
     this.render();
     this.loadRemoteBinNames();
     this.startLivePolling();
+    if (this.introCompleted && this.pendingDeepLinkBinId) {
+      this.focusBinFromNotification(this.pendingDeepLinkBinId);
+      this.pendingDeepLinkBinId = null;
+    }
   }
 
   createInitialLiveState() {
@@ -456,77 +473,6 @@ class SmartWasteApp {
     } catch (e) {}
   }
 
-  initAudio() {
-    this.ensureAudioContext();
-  }
-
-  ensureAudioContext() {
-    if (this.audioCtx) return this.audioCtx;
-    try {
-      const AudioCtx = window.AudioContext || window.webkitAudioContext;
-      if (!AudioCtx) return null;
-      this.audioCtx = new AudioCtx();
-      return this.audioCtx;
-    } catch (e) {
-      return null;
-    }
-  }
-
-  async unlockAudio() {
-    const ctx = this.ensureAudioContext();
-    if (!ctx) return false;
-    try {
-      if (ctx.state === "suspended") {
-        await ctx.resume();
-      }
-      return ctx.state === "running";
-    } catch (e) {
-      return false;
-    }
-  }
-
-  async playChimeNotes(notes) {
-    if (!this.soundEnabled) return false;
-    const isRunning = await this.unlockAudio();
-    if (!isRunning || !this.audioCtx || this.audioCtx.state !== "running") {
-      return false;
-    }
-    try {
-      const baseTime = this.audioCtx.currentTime;
-      notes.forEach(({ freq, offset, duration, gain }) => {
-        const osc = this.audioCtx.createOscillator();
-        const gainNode = this.audioCtx.createGain();
-        const startAt = baseTime + offset;
-        const endAt = startAt + duration;
-
-        osc.type = "sine";
-        osc.frequency.setValueAtTime(freq, startAt);
-        gainNode.gain.setValueAtTime(gain, startAt);
-        gainNode.gain.exponentialRampToValueAtTime(0.001, endAt);
-        osc.connect(gainNode);
-        gainNode.connect(this.audioCtx.destination);
-        osc.start(startAt);
-        osc.stop(endAt);
-      });
-      return true;
-    } catch (e) {
-      return false;
-    }
-  }
-
-  async playTestChime() {
-    return this.playChimeNotes([
-      { freq: 783.99, offset: 0, duration: 0.16, gain: 0.2 }
-    ]);
-  }
-
-  async playAlertSound() {
-    return this.playChimeNotes([
-      { freq: 587.33, offset: 0, duration: 0.28, gain: 0.26 },
-      { freq: 880.0, offset: 0.13, duration: 0.35, gain: 0.3 }
-    ]);
-  }
-
   initElements() {
     this.tabButtons = document.querySelectorAll(".nav-item");
     this.tabPanes = document.querySelectorAll(".tab-pane");
@@ -578,7 +524,6 @@ class SmartWasteApp {
     this.btnSimEmpty = document.getElementById("btnSimEmpty");
     this.btnToggleSimulate = document.getElementById("btnToggleSimulate");
     this.chkFastCooldown = document.getElementById("chkFastCooldown");
-    this.btnSoundToggle = document.getElementById("btnSoundToggle");
     this.btnResetDemo = document.getElementById("btnResetDemo");
 
     this.btnToggleGPS = document.getElementById("btnToggleGPS");
@@ -598,6 +543,16 @@ class SmartWasteApp {
 
     this.cleanerAlertsList = document.getElementById("cleanerAlertsList");
     this.notificationContainer = document.getElementById("notificationContainer");
+
+    this.btnInstallApp = document.getElementById("btnInstallApp");
+    this.btnEnableNotifications = document.getElementById("btnEnableNotifications");
+    this.btnNotifLabel = document.getElementById("btnNotifLabel");
+    this.iosInstallBanner = document.getElementById("iosInstallBanner");
+    this.btnDismissIosInstall = document.getElementById("btnDismissIosInstall");
+    this.notifPromptBanner = document.getElementById("notifPromptBanner");
+    this.notifPromptDesc = document.getElementById("notifPromptDesc");
+    this.btnBannerEnableNotif = document.getElementById("btnBannerEnableNotif");
+    this.btnDismissNotifBanner = document.getElementById("btnDismissNotifBanner");
   }
 
   syncThemeUI() {
@@ -631,28 +586,6 @@ class SmartWasteApp {
       this.btnThemeToggle.addEventListener("click", () => this.toggleTheme());
     }
 
-    const unlockOnGesture = () => {
-      this.unlockAudio().then((running) => {
-        if (running) {
-          window.removeEventListener("pointerdown", unlockOnGesture);
-          window.removeEventListener("keydown", unlockOnGesture);
-        }
-      });
-    };
-    window.addEventListener("pointerdown", unlockOnGesture, { passive: true });
-    window.addEventListener("keydown", unlockOnGesture, { passive: true });
-
-    if (this.btnSoundToggle) {
-      this.btnSoundToggle.addEventListener("click", async () => {
-        this.soundEnabled = !this.soundEnabled;
-        this.btnSoundToggle.querySelector("span").textContent = this.soundEnabled ? "Audio: On" : "Audio: Muted";
-        if (this.soundEnabled) {
-          await this.unlockAudio();
-          await this.playTestChime();
-        }
-      });
-    }
-
     if (this.btnToggleGPS) {
       this.btnToggleGPS.addEventListener("click", () => this.toggleGPS());
     }
@@ -677,6 +610,30 @@ class SmartWasteApp {
     window.addEventListener("resize", () => {
       if (this.routeMap) this.routeMap.invalidateSize();
     });
+
+    if (this.btnInstallApp) {
+      this.btnInstallApp.addEventListener("click", () => this.promptAppInstall());
+    }
+    if (this.btnDismissIosInstall) {
+      this.btnDismissIosInstall.addEventListener("click", () => this.dismissIosInstallBanner());
+    }
+    if (this.btnEnableNotifications) {
+      this.btnEnableNotifications.addEventListener("click", () => this.requestNotificationPermission());
+    }
+    if (this.btnBannerEnableNotif) {
+      this.btnBannerEnableNotif.addEventListener("click", () => this.requestNotificationPermission());
+    }
+    if (this.btnDismissNotifBanner) {
+      this.btnDismissNotifBanner.addEventListener("click", () => this.dismissNotificationBanner());
+    }
+    if ("serviceWorker" in navigator) {
+      navigator.serviceWorker.addEventListener("message", (event) => {
+        const msg = event.data;
+        if (msg && msg.type === "OPEN_BIN" && msg.binId) {
+          this.focusBinFromNotification(msg.binId);
+        }
+      });
+    }
 
     if (this.btnResetDemo) {
       this.btnResetDemo.addEventListener("click", () => {
@@ -1348,6 +1305,9 @@ class SmartWasteApp {
     const fullDist = typeof bin.fullDistanceCm === "number" ? bin.fullDistanceCm : 0;
     const span = emptyDist - fullDist;
     if (span <= 0) return 0;
+    if (bin.id === LIVE_BIN_ID && distanceCm >= emptyDist - LIVE_EMPTY_TOLERANCE_CM) {
+      return 0;
+    }
     const rawPct = ((emptyDist - distanceCm) / span) * 100;
     return Math.max(0, Math.min(100, Math.round(rawPct)));
   }
@@ -1513,7 +1473,6 @@ class SmartWasteApp {
       } else {
         bin.cooldownSecondsRemaining = this.cooldownDuration;
         bin.lastAlertTime = Date.now();
-        this.playAlertSound();
 
         const alertPayload = {
           id: "DISP-" + Date.now().toString().slice(-4),
@@ -1543,6 +1502,8 @@ class SmartWasteApp {
         }
       }
     }
+
+    this.checkBinThresholdForPush(bin, calc, options);
 
     this.saveBins();
     this.render();
@@ -1680,6 +1641,15 @@ class SmartWasteApp {
     return data;
   }
 
+  isValidLiveDistanceCm(distanceCm) {
+    return (
+      typeof distanceCm === "number" &&
+      Number.isFinite(distanceCm) &&
+      distanceCm > 0 &&
+      distanceCm <= LIVE_BIN_HEIGHT_CM + 2.0
+    );
+  }
+
   async verifyBinClearance(binId) {
     if (binId !== LIVE_BIN_ID) {
       return this.emptyBin(binId);
@@ -1734,7 +1704,7 @@ class SmartWasteApp {
           hasAnchoredReference ? referenceUpdatedAt : this.liveState.lastUpdatedAt,
           nowMs
         );
-        const hasValidDistance = typeof data.distanceCm === "number" && Number.isFinite(data.distanceCm);
+        const hasValidDistance = this.isValidLiveDistanceCm(data.distanceCm);
 
         if (!tsEval.isValid || !hasValidDistance) {
           lastRejectionReason = "Firebase telemetry is missing a valid distance or timestamp.";
@@ -1887,7 +1857,7 @@ class SmartWasteApp {
         this.liveState.lastSeenLocalMs = tsEval.lastSeenLocalMs;
         this.applyLiveGpsData(liveBin, data);
 
-        if (typeof data.distanceCm === "number" && !Number.isNaN(data.distanceCm)) {
+        if (this.isValidLiveDistanceCm(data.distanceCm)) {
           this.processSensorReading(LIVE_BIN_ID, data.distanceCm, {
             suppressAlertNotification: !tsEval.isFreshReading
           });
@@ -2223,7 +2193,7 @@ class SmartWasteApp {
         : "";
 
       return `
-        <article class="bin-item ${fill >= bin.alertThresholdPct ? "critical" : ""} ${isLiveBin ? "is-live-node" : ""}">
+        <article class="bin-item ${fill >= bin.alertThresholdPct ? "critical" : ""} ${isLiveBin ? "is-live-node" : ""} ${this.highlightedBinId === bin.id ? "is-notif-highlighted" : ""}" data-bin-id="${escapeHtml(bin.id)}">
           <div class="bin-top">
             <div class="bin-title-col">
               <div class="bin-id-row">
@@ -2715,6 +2685,380 @@ class SmartWasteApp {
     document.body.appendChild(link);
     link.click();
     link.remove();
+  }
+
+  readBinIdFromUrl() {
+    try {
+      const params = new URLSearchParams(window.location.search);
+      const binId = params.get("bin");
+      return binId ? binId.trim() : null;
+    } catch (e) {
+      return null;
+    }
+  }
+
+  isRunningStandalone() {
+    try {
+      return Boolean(
+        (window.matchMedia && window.matchMedia("(display-mode: standalone)").matches) ||
+        (window.matchMedia && window.matchMedia("(display-mode: window-controls-overlay)").matches) ||
+        window.navigator.standalone === true
+      );
+    } catch (e) {
+      return false;
+    }
+  }
+
+  isIosSafariBrowser() {
+    try {
+      const ua = window.navigator.userAgent || "";
+      const isIos = /iPhone|iPad|iPod/i.test(ua) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+      const isWebkit = /WebKit/i.test(ua);
+      const isCriOS = /CriOS|FxiOS|EdgiOS/i.test(ua);
+      return isIos && isWebkit && !isCriOS;
+    } catch (e) {
+      return false;
+    }
+  }
+
+  initPwaInstall() {
+    if (this.btnInstallApp) {
+      this.btnInstallApp.hidden = true;
+    }
+    window.addEventListener("beforeinstallprompt", (event) => {
+      event.preventDefault();
+      this.deferredInstallPrompt = event;
+      if (this.btnInstallApp && !this.isRunningStandalone()) {
+        this.btnInstallApp.hidden = false;
+      }
+    });
+    window.addEventListener("appinstalled", () => {
+      this.deferredInstallPrompt = null;
+      if (this.btnInstallApp) this.btnInstallApp.hidden = true;
+      if (this.iosInstallBanner) this.iosInstallBanner.hidden = true;
+      this.showToast("EcoPulse Installed", "EcoPulse can now launch as a standalone app.", "success");
+    });
+    this.syncIosInstallBanner();
+  }
+
+  syncIosInstallBanner() {
+    if (!this.iosInstallBanner) return;
+    let dismissed = false;
+    try {
+      dismissed = localStorage.getItem(IOS_INSTALL_DISMISSED_KEY) === "1";
+    } catch (e) {}
+    const shouldShow = this.introCompleted && !this.isRunningStandalone() && this.isIosSafariBrowser() && !dismissed;
+    this.iosInstallBanner.hidden = !shouldShow;
+  }
+
+  dismissIosInstallBanner() {
+    try {
+      localStorage.setItem(IOS_INSTALL_DISMISSED_KEY, "1");
+    } catch (e) {}
+    if (this.iosInstallBanner) this.iosInstallBanner.hidden = true;
+  }
+
+  async promptAppInstall() {
+    if (!this.deferredInstallPrompt) {
+      if (this.isIosSafariBrowser()) {
+        if (this.iosInstallBanner) this.iosInstallBanner.hidden = false;
+      } else {
+        this.showToast("Install EcoPulse", "Use your browser menu -> Install App / Add to Home Screen.", "info");
+      }
+      return;
+    }
+    try {
+      this.deferredInstallPrompt.prompt();
+      const choice = await this.deferredInstallPrompt.userChoice;
+      if (choice && choice.outcome === "accepted") {
+        this.deferredInstallPrompt = null;
+        if (this.btnInstallApp) this.btnInstallApp.hidden = true;
+      }
+    } catch (e) {}
+  }
+
+  onIntroCompleted() {
+    this.introCompleted = true;
+    this.syncIosInstallBanner();
+    this.updateNotificationButtonUI();
+    this.maybeShowNotificationBanner();
+    if (this.pendingDeepLinkBinId) {
+      const targetId = this.pendingDeepLinkBinId;
+      this.pendingDeepLinkBinId = null;
+      this.focusBinFromNotification(targetId);
+    }
+  }
+
+  loadPushNotifiedState() {
+    try {
+      const raw = localStorage.getItem(PUSH_NOTIFIED_STATE_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (parsed && typeof parsed === "object") return parsed;
+      }
+    } catch (e) {}
+    return {};
+  }
+
+  savePushNotifiedState() {
+    try {
+      localStorage.setItem(PUSH_NOTIFIED_STATE_KEY, JSON.stringify(this.pushNotifiedState));
+    } catch (e) {}
+  }
+
+  onServiceWorkerReady(reg) {
+    this.swRegistration = reg;
+    if (typeof Notification !== "undefined" && Notification.permission === "granted") {
+      this.registerFcmTokenIfConfigured();
+    }
+  }
+
+  initPushNotifications() {
+    this.updateNotificationButtonUI();
+    if ("serviceWorker" in navigator) {
+      navigator.serviceWorker.ready
+        .then((reg) => {
+          this.swRegistration = reg;
+          if (typeof Notification !== "undefined" && Notification.permission === "granted") {
+            this.registerFcmTokenIfConfigured();
+          }
+        })
+        .catch(() => {});
+    }
+  }
+
+  updateNotificationButtonUI() {
+    if (!this.btnEnableNotifications || !this.btnNotifLabel) return;
+    if (typeof Notification === "undefined") {
+      this.btnEnableNotifications.disabled = true;
+      this.btnNotifLabel.textContent = "Alerts N/A";
+      return;
+    }
+    const perm = Notification.permission;
+    this.btnEnableNotifications.classList.remove("is-granted", "is-denied");
+    if (perm === "granted") {
+      this.btnEnableNotifications.classList.add("is-granted");
+      this.btnNotifLabel.textContent = "Alerts On";
+      if (this.notifPromptBanner) this.notifPromptBanner.hidden = true;
+    } else if (perm === "denied") {
+      this.btnEnableNotifications.classList.add("is-denied");
+      this.btnNotifLabel.textContent = "Alerts Blocked";
+      if (this.notifPromptBanner) this.notifPromptBanner.hidden = true;
+    } else {
+      this.btnNotifLabel.textContent = "Alerts Off";
+    }
+  }
+
+  maybeShowNotificationBanner() {
+    if (!this.notifPromptBanner || typeof Notification === "undefined") return;
+    let dismissed = false;
+    try {
+      dismissed = localStorage.getItem(NOTIF_BANNER_DISMISSED_KEY) === "1";
+    } catch (e) {}
+    if (Notification.permission === "default" && !dismissed && this.introCompleted) {
+      if (this.isIosSafariBrowser() && !this.isRunningStandalone() && this.notifPromptDesc) {
+        this.notifPromptDesc.textContent = "On iPhone/iPad, install EcoPulse via Share -> Add to Home Screen first (iOS 16.4+), then enable alerts.";
+      }
+      this.notifPromptBanner.hidden = false;
+    } else {
+      this.notifPromptBanner.hidden = true;
+    }
+  }
+
+  dismissNotificationBanner() {
+    try {
+      localStorage.setItem(NOTIF_BANNER_DISMISSED_KEY, "1");
+    } catch (e) {}
+    if (this.notifPromptBanner) this.notifPromptBanner.hidden = true;
+  }
+
+  async requestNotificationPermission() {
+    if (typeof Notification === "undefined") {
+      this.showToast("Notifications Unsupported", "This browser does not support Web Push notifications.", "warning");
+      return "unsupported";
+    }
+    if (Notification.permission === "denied") {
+      this.showToast(
+        "Notifications Blocked",
+        "Allow notifications for EcoPulse in your browser or OS site settings.",
+        "warning"
+      );
+      this.updateNotificationButtonUI();
+      return "denied";
+    }
+    try {
+      const result = await Notification.requestPermission();
+      this.updateNotificationButtonUI();
+      if (result === "granted") {
+        this.showToast(
+          "Push Alerts Enabled",
+          "You will receive alerts whenever a bin reaches its full threshold.",
+          "success"
+        );
+        await this.registerFcmTokenIfConfigured();
+      } else if (result === "denied") {
+        this.showToast("Notifications Declined", "Enable site notifications later in browser settings if needed.", "warning");
+      }
+      return result;
+    } catch (e) {
+      return "default";
+    }
+  }
+
+  getOrCreateDeviceTokenId() {
+    try {
+      let id = localStorage.getItem(FCM_DEVICE_ID_KEY);
+      if (!id) {
+        id = "dev_" + Math.random().toString(36).slice(2, 10) + "_" + Date.now().toString(36);
+        localStorage.setItem(FCM_DEVICE_ID_KEY, id);
+      }
+      return id;
+    } catch (e) {
+      return "dev_" + Date.now().toString(36);
+    }
+  }
+
+  hasValidFcmConfig() {
+    const cfg = window.ECOPULSE_PUSH_CONFIG;
+    return Boolean(
+      cfg &&
+      cfg.firebaseConfig &&
+      cfg.firebaseConfig.apiKey &&
+      cfg.firebaseConfig.messagingSenderId &&
+      cfg.firebaseConfig.appId &&
+      cfg.vapidKey
+    );
+  }
+
+  async loadScriptOnce(src) {
+    if (document.querySelector(`script[src="${src}"]`)) return;
+    await new Promise((resolve, reject) => {
+      const script = document.createElement("script");
+      script.src = src;
+      script.async = true;
+      script.onload = resolve;
+      script.onerror = reject;
+      document.head.appendChild(script);
+    });
+  }
+
+  async registerFcmTokenIfConfigured() {
+    if (!this.hasValidFcmConfig() || typeof Notification === "undefined" || Notification.permission !== "granted") {
+      return null;
+    }
+    try {
+      if (!window.firebase || !window.firebase.messaging) {
+        await this.loadScriptOnce("https://www.gstatic.com/firebasejs/10.14.1/firebase-app-compat.js");
+        await this.loadScriptOnce("https://www.gstatic.com/firebasejs/10.14.1/firebase-messaging-compat.js");
+      }
+      const cfg = window.ECOPULSE_PUSH_CONFIG;
+      if (!window.firebase.apps || window.firebase.apps.length === 0) {
+        window.firebase.initializeApp(cfg.firebaseConfig);
+      }
+      const messaging = window.firebase.messaging();
+      const swReg = this.swRegistration || (await navigator.serviceWorker.ready);
+      const token = await messaging.getToken({
+        vapidKey: cfg.vapidKey,
+        serviceWorkerRegistration: swReg
+      });
+      if (!token) return null;
+
+      const deviceId = this.getOrCreateDeviceTokenId();
+      await fetch(`${PUSH_TOKENS_BASE_URL}/${encodeURIComponent(deviceId)}.json`, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          token,
+          platform: navigator.platform || "web",
+          standalone: this.isRunningStandalone(),
+          updatedAt: Date.now()
+        })
+      });
+      return token;
+    } catch (e) {
+      return null;
+    }
+  }
+
+  checkBinThresholdForPush(bin, calc, options = {}) {
+    if (!bin || !calc || !Number.isFinite(calc.fillPercent)) return;
+    if (bin.id === LIVE_BIN_ID && !this.isValidLiveDistanceCm(calc.correctedDistance)) {
+      return;
+    }
+
+    const threshold = Number(bin.alertThresholdPct) || 85;
+    if (calc.fillPercent < threshold) {
+      if (this.pushNotifiedState[bin.id]) {
+        this.pushNotifiedState[bin.id] = false;
+        this.savePushNotifiedState();
+      }
+      return;
+    }
+
+    if (options.suppressAlertNotification) return;
+    if (this.pushNotifiedState[bin.id]) return;
+
+    this.pushNotifiedState[bin.id] = true;
+    this.savePushNotifiedState();
+
+    // Dispatch OS notification through active Service Worker when notifications are granted
+    // (covers backgrounded/minimized browser and desktop/Android when FCM backend isn't wired yet).
+    if (typeof Notification === "undefined" || Notification.permission !== "granted") return;
+    if (!document.hidden && this.hasValidFcmConfig()) return;
+
+    const payload = {
+      binId: bin.id,
+      binName: bin.name || this.getBinDisplayNameById(bin.id),
+      fillPercent: Math.round(calc.fillPercent),
+      alertThresholdPct: threshold,
+      location: bin.location || "",
+      tag: `ecopulse-full-${bin.id}`
+    };
+    this.dispatchServiceWorkerNotification(payload);
+  }
+
+  async dispatchServiceWorkerNotification(payload) {
+    try {
+      if (!("serviceWorker" in navigator)) return;
+      const target =
+        navigator.serviceWorker.controller ||
+        (this.swRegistration && this.swRegistration.active) ||
+        ((await navigator.serviceWorker.ready).active);
+      if (target) {
+        target.postMessage({ type: "SHOW_BIN_NOTIFICATION", payload });
+      }
+    } catch (e) {}
+  }
+
+  focusBinFromNotification(binId) {
+    if (!binId) return;
+    const bin = this.bins.find(b => b.id === binId);
+    if (!bin) return;
+
+    this.switchTab("tabDashboard");
+    this.highlightedBinId = bin.id;
+    this.render();
+
+    if (this.highlightClearTimer) clearTimeout(this.highlightClearTimer);
+    this.highlightClearTimer = setTimeout(() => {
+      this.highlightedBinId = null;
+      this.render();
+    }, 4500);
+
+    requestAnimationFrame(() => {
+      const card = document.querySelector(`.bin-item[data-bin-id="${CSS.escape(bin.id)}"]`);
+      if (card) {
+        card.scrollIntoView({ behavior: "smooth", block: "center" });
+      }
+    });
+
+    try {
+      const cleanUrl = new URL(window.location.href);
+      if (cleanUrl.searchParams.has("bin")) {
+        cleanUrl.searchParams.delete("bin");
+        window.history.replaceState({}, "", cleanUrl.pathname + cleanUrl.search + cleanUrl.hash);
+      }
+    } catch (e) {}
   }
 }
 

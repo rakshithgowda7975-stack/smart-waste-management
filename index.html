@@ -2,13 +2,19 @@
 <html lang="en" data-theme="light">
 <head>
   <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
   <title>EcoPulse | Smart Waste Monitoring</title>
   <link rel="stylesheet" href="styles.css">
   <link rel="manifest" href="manifest.json">
-  <meta name="theme-color" content="#f6faf7">
+  <meta name="theme-color" content="#15803d">
+  <meta name="application-name" content="EcoPulse">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="default">
+  <meta name="apple-mobile-web-app-title" content="EcoPulse">
   <link rel="icon" type="image/png" sizes="192x192" href="/icon-192.png">
-  <link rel="apple-touch-icon" sizes="192x192" href="/icon-192.png">
+  <link rel="icon" type="image/png" sizes="512x512" href="/icon-512.png">
+  <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png">
   <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" crossorigin="">
   <script>
     try {
@@ -20,108 +26,238 @@
 </head>
 <body>
 
+  <!-- 5-Second Animated Opening Screen -->
+  <div id="ecoIntroOverlay" class="eco-intro-overlay" data-phase="1" role="dialog" aria-label="EcoPulse loading">
+    <div class="eco-intro-particles" aria-hidden="true">
+      <span class="eco-particle p1"></span>
+      <span class="eco-particle p2"></span>
+      <span class="eco-particle p3"></span>
+      <span class="eco-particle p4"></span>
+      <span class="eco-particle p5"></span>
+      <span class="eco-particle p6"></span>
+    </div>
+
+    <div class="eco-intro-stage">
+      <!-- Expanding Ultrasonic Echo Rings (0-1s+) -->
+      <div class="eco-intro-ripples" aria-hidden="true">
+        <span class="eco-ripple r1"></span>
+        <span class="eco-ripple r2"></span>
+        <span class="eco-ripple r3"></span>
+      </div>
+
+      <!-- Smart Dustbin + Ultrasonic Waves + Collection Truck Scene (2-4s) -->
+      <div class="eco-intro-scene" aria-hidden="true">
+        <div class="eco-intro-bin-wrap">
+          <div class="eco-intro-sensor-cap">
+            <span class="eco-intro-sensor-eye"></span>
+          </div>
+          <div class="eco-intro-bin-body">
+            <div class="eco-intro-wave w1"></div>
+            <div class="eco-intro-wave w2"></div>
+            <div class="eco-intro-wave w3"></div>
+            <div id="introWasteFill" class="eco-intro-waste-fill"></div>
+            <span id="introFillPct" class="eco-intro-fill-pct">0%</span>
+          </div>
+        </div>
+
+        <div class="eco-intro-road">
+          <div class="eco-intro-truck">
+            <svg width="74" height="36" viewBox="0 0 74 36" fill="none">
+              <rect x="4" y="6" width="40" height="20" rx="5" fill="#15803d"/>
+              <path d="M12 13h24M12 19h16" stroke="#a7f3d0" stroke-width="2.2" stroke-linecap="round"/>
+              <path d="M44 12h15l7 7v7H44V12Z" fill="#0d9488"/>
+              <path d="M48 15h9l4 4h-13v-4Z" fill="#d1fae5"/>
+              <circle cx="16" cy="28" r="5" fill="#14261c"/>
+              <circle cx="16" cy="28" r="2" fill="#d1fae5"/>
+              <circle cx="56" cy="28" r="5" fill="#14261c"/>
+              <circle cx="56" cy="28" r="2" fill="#d1fae5"/>
+            </svg>
+          </div>
+        </div>
+      </div>
+
+      <!-- Branding (1-2s) -->
+      <div class="eco-intro-brand">
+        <div class="eco-intro-wordmark">ECHO PULSE</div>
+        <div class="eco-intro-tagline">Smart Waste Monitoring</div>
+      </div>
+
+      <!-- Transition Status (4-5s) -->
+      <div class="eco-intro-footer">
+        <div id="introStatusText" class="eco-intro-status">Initializing ultrasonic telemetry...</div>
+        <div class="eco-intro-progress">
+          <div class="eco-intro-progress-bar"></div>
+        </div>
+      </div>
+    </div>
+  </div>
+
   <!-- Toast Notification Container -->
   <div id="notificationContainer" aria-live="polite"></div>
 
-  <!-- Header -->
-  <header class="app-header">
-    <div class="brand-wrapper">
-      <div class="brand-logo" aria-hidden="true">
-        <svg width="36" height="36" viewBox="0 0 40 40" fill="none">
-          <rect width="40" height="40" rx="12" fill="url(#ecoBrandGrad)"/>
-          <path d="M12 16h16l-1.4 13a2 2 0 0 1-2 1.8h-9.2a2 2 0 0 1-2-1.8L12 16Z" stroke="#ffffff" stroke-width="2" stroke-linejoin="round"/>
-          <path d="M10.5 16h19" stroke="#ffffff" stroke-width="2" stroke-linecap="round"/>
-          <path d="M16 16v-1.8a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2V16" stroke="#ffffff" stroke-width="2" stroke-linecap="round"/>
-          <g class="floating-leaf">
-            <path d="M27.5 6.5c-3.5.3-6.2 2.4-6.7 5.7 3.3.4 6.1-1.9 6.7-5.7Z" fill="#a7f3d0" stroke="#ffffff" stroke-width="1.2" stroke-linejoin="round"/>
-            <path d="M22.2 11.4c1.3-1.2 2.7-2.2 4.3-3.1" stroke="#065f46" stroke-width="1.1" stroke-linecap="round"/>
-          </g>
-          <defs>
-            <linearGradient id="ecoBrandGrad" x1="4" y1="4" x2="36" y2="36" gradientUnits="userSpaceOnUse">
-              <stop offset="0%" stop-color="#15803d"/>
-              <stop offset="100%" stop-color="#0d9488"/>
-            </linearGradient>
-          </defs>
+  <div class="app-shell">
+    <!-- Header (top bar on mobile/tablet, sidebar top on desktop) -->
+    <header class="app-header">
+      <div class="brand-wrapper">
+        <svg class="brand-leaf-halo" viewBox="0 0 120 90" fill="none" aria-hidden="true">
+          <path d="M110 10C76 14 52 32 46 66c32-2 58-22 64-56Z" fill="currentColor" fill-opacity="0.16"/>
+          <path d="M46 66c16-20 35-35 58-48" stroke="currentColor" stroke-width="1.6" stroke-opacity="0.35" stroke-linecap="round"/>
+          <path d="M36 24C20 26 9 36 7 54c17-1 28-11 29-30Z" fill="currentColor" fill-opacity="0.11"/>
+        </svg>
+        <div class="brand-logo" aria-hidden="true">
+          <svg width="36" height="36" viewBox="0 0 40 40" fill="none">
+            <rect width="40" height="40" rx="12" fill="url(#ecoBrandGrad)"/>
+            <path d="M12 16h16l-1.4 13a2 2 0 0 1-2 1.8h-9.2a2 2 0 0 1-2-1.8L12 16Z" stroke="#ffffff" stroke-width="2" stroke-linejoin="round"/>
+            <path d="M10.5 16h19" stroke="#ffffff" stroke-width="2" stroke-linecap="round"/>
+            <path d="M16 16v-1.8a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2V16" stroke="#ffffff" stroke-width="2" stroke-linecap="round"/>
+            <g class="floating-leaf">
+              <path d="M27.5 6.5c-3.5.3-6.2 2.4-6.7 5.7 3.3.4 6.1-1.9 6.7-5.7Z" fill="#a7f3d0" stroke="#ffffff" stroke-width="1.2" stroke-linejoin="round"/>
+              <path d="M22.2 11.4c1.3-1.2 2.7-2.2 4.3-3.1" stroke="#065f46" stroke-width="1.1" stroke-linecap="round"/>
+            </g>
+            <defs>
+              <linearGradient id="ecoBrandGrad" x1="4" y1="4" x2="36" y2="36" gradientUnits="userSpaceOnUse">
+                <stop offset="0%" stop-color="#15803d"/>
+                <stop offset="100%" stop-color="#0d9488"/>
+              </linearGradient>
+            </defs>
+          </svg>
+        </div>
+        <div class="brand-text">
+          <h1 class="brand-title">EcoPulse</h1>
+          <p class="brand-subtitle">Smart waste monitoring for a cleaner, greener campus</p>
+        </div>
+      </div>
+
+      <div class="header-actions">
+        <div id="headerLiveStatus" class="system-status offline" title="Live connection status of the real BIN-101 ESP32 sensor">
+          <span class="status-dot"></span>
+          <span id="headerLiveStatusText">ESP32 Live: Checking...</span>
+        </div>
+        <button id="btnEnableNotifications" class="btn btn-ghost header-action-btn" type="button" title="Enable background full-bin alerts">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"></path>
+            <path d="M13.73 21a2 2 0 0 1-3.46 0"></path>
+          </svg>
+          <span id="btnNotifLabel">Alerts</span>
+        </button>
+        <button id="btnInstallApp" class="btn btn-primary header-action-btn" type="button" hidden title="Install EcoPulse as an app">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
+            <polyline points="7 10 12 15 17 10"></polyline>
+            <line x1="12" y1="15" x2="12" y2="3"></line>
+          </svg>
+          <span>Install</span>
+        </button>
+        <button id="btnThemeToggle" class="btn btn-ghost theme-toggle" type="button" title="Switch between light and dark theme" aria-label="Toggle dark mode">
+          <svg id="themeIconSun" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="display:none;">
+            <circle cx="12" cy="12" r="5"></circle>
+            <line x1="12" y1="1" x2="12" y2="3"></line>
+            <line x1="12" y1="21" x2="12" y2="23"></line>
+            <line x1="4.22" y1="4.22" x2="5.64" y2="5.64"></line>
+            <line x1="18.36" y1="18.36" x2="19.78" y2="19.78"></line>
+            <line x1="1" y1="12" x2="3" y2="12"></line>
+            <line x1="21" y1="12" x2="23" y2="12"></line>
+            <line x1="4.22" y1="19.78" x2="5.64" y2="18.36"></line>
+            <line x1="18.36" y1="5.64" x2="19.78" y2="4.22"></line>
+          </svg>
+          <svg id="themeIconMoon" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"></path>
+          </svg>
+          <span id="themeToggleLabel">Dark</span>
+        </button>
+      </div>
+    </header>
+
+    <!-- Navigation (bottom tab bar on mobile, horizontal bar on tablet, sidebar on desktop) -->
+    <nav class="app-nav" aria-label="Main sections">
+      <div class="nav-inner">
+        <button class="nav-item active" data-tab="tabDashboard" type="button">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <rect x="3" y="3" width="7" height="7" rx="1"></rect>
+            <rect x="14" y="3" width="7" height="7" rx="1"></rect>
+            <rect x="14" y="14" width="7" height="7" rx="1"></rect>
+            <rect x="3" y="14" width="7" height="7" rx="1"></rect>
+          </svg>
+          <span class="nav-label-full">Overview</span>
+          <span class="nav-label-short">Home</span>
+          <span class="nav-counter" id="criticalCountBadge" style="display:none;">0</span>
+        </button>
+        <button class="nav-item" data-tab="tabRoute" type="button">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <polygon points="1 6 1 22 8 18 16 22 23 18 23 2 16 6 8 2 1 6"></polygon>
+            <line x1="8" y1="2" x2="8" y2="18"></line>
+            <line x1="16" y1="6" x2="16" y2="22"></line>
+          </svg>
+          <span class="nav-label-full">Map</span>
+          <span class="nav-label-short">Map</span>
+        </button>
+        <button class="nav-item" data-tab="tabAlerts" type="button">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M9 11l3 3L22 4"></path>
+            <path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"></path>
+          </svg>
+          <span class="nav-label-full">Collection Tasks</span>
+          <span class="nav-label-short">Tasks</span>
+        </button>
+        <button class="nav-item" data-tab="tabSimulator" type="button">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <polyline points="22 12 18 12 15 21 9 3 6 12 2 12"></polyline>
+          </svg>
+          <span class="nav-label-full">Sensor Check</span>
+          <span class="nav-label-short">Sensor</span>
+        </button>
+        <button class="nav-item" data-tab="tabHowItWorks" type="button">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M12 2L2 7l10 5 10-5-10-5z"></path>
+            <path d="M2 17l10 5 10-5"></path>
+            <path d="M2 12l10 5 10-5"></path>
+          </svg>
+          <span class="nav-label-full">How It Works</span>
+          <span class="nav-label-short">3D Guide</span>
+        </button>
+      </div>
+    </nav>
+
+    <div class="app-main-area">
+      <!-- Subtle Environmental Botanical Backdrop (non-interactive, lightweight) -->
+      <div class="eco-ambient-decor" aria-hidden="true">
+        <svg class="eco-float-leaf leaf-top-right" viewBox="0 0 160 160" fill="none">
+          <path d="M144 16C92 22 52 56 42 114c52-4 94-40 102-98Z" fill="currentColor" fill-opacity="0.065"/>
+          <path d="M42 114c24-32 54-58 92-84" stroke="currentColor" stroke-width="2" stroke-opacity="0.12" stroke-linecap="round"/>
+          <path d="M72 78c10-2 20-1 28 3M88 60c8-1 16 0 22 4" stroke="currentColor" stroke-width="1.4" stroke-opacity="0.09" stroke-linecap="round"/>
+        </svg>
+        <svg class="eco-float-leaf leaf-mid-left" viewBox="0 0 120 120" fill="none">
+          <path d="M14 26c34-6 66 10 82 46-35 8-69-10-82-46Z" fill="currentColor" fill-opacity="0.055"/>
+          <path d="M18 29c24 12 46 24 68 38" stroke="currentColor" stroke-width="1.6" stroke-opacity="0.1" stroke-linecap="round"/>
+        </svg>
+        <svg class="eco-float-leaf leaf-bottom-right" viewBox="0 0 140 140" fill="none">
+          <path d="M124 116C84 116 52 92 40 50c40-4 74 22 84 66Z" fill="currentColor" fill-opacity="0.055"/>
+          <path d="M44 54c22 20 44 38 72 56" stroke="currentColor" stroke-width="1.6" stroke-opacity="0.1" stroke-linecap="round"/>
         </svg>
       </div>
-      <div class="brand-text">
-        <h1 class="brand-title">EcoPulse</h1>
-        <p class="brand-subtitle">Smart waste monitoring for a cleaner, greener campus</p>
+
+      <!-- Optional Install & Notification Banners -->
+      <div id="iosInstallBanner" class="app-helper-banner" hidden>
+        <div class="app-helper-banner-copy">
+          <strong>Install EcoPulse on iPhone</strong>
+          <span>Tap the Safari <strong>Share</strong> button and choose <strong>Add to Home Screen</strong> for fullscreen app mode and push alerts.</span>
+        </div>
+        <button id="btnDismissIosInstall" class="btn btn-secondary btn-xs" type="button">Got it</button>
       </div>
-    </div>
 
-    <div class="header-actions">
-      <div id="headerLiveStatus" class="system-status offline" title="Live connection status of the real BIN-101 ESP32 sensor">
-        <span class="status-dot"></span>
-        <span id="headerLiveStatusText">ESP32 Live: Checking...</span>
+      <div id="notifPromptBanner" class="app-helper-banner" hidden>
+        <div class="app-helper-banner-copy">
+          <strong>Get Full-Bin Push Alerts</strong>
+          <span id="notifPromptDesc">Receive instant notifications when any smart bin reaches its pickup limit, even in the background.</span>
+        </div>
+        <div class="app-helper-banner-actions">
+          <button id="btnBannerEnableNotif" class="btn btn-primary btn-xs" type="button">Enable Alerts</button>
+          <button id="btnDismissNotifBanner" class="btn btn-ghost btn-xs" type="button">Later</button>
+        </div>
       </div>
-      <button id="btnThemeToggle" class="btn btn-ghost theme-toggle" type="button" title="Switch between light and dark theme" aria-label="Toggle dark mode">
-        <svg id="themeIconSun" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="display:none;">
-          <circle cx="12" cy="12" r="5"></circle>
-          <line x1="12" y1="1" x2="12" y2="3"></line>
-          <line x1="12" y1="21" x2="12" y2="23"></line>
-          <line x1="4.22" y1="4.22" x2="5.64" y2="5.64"></line>
-          <line x1="18.36" y1="18.36" x2="19.78" y2="19.78"></line>
-          <line x1="1" y1="12" x2="3" y2="12"></line>
-          <line x1="21" y1="12" x2="23" y2="12"></line>
-          <line x1="4.22" y1="19.78" x2="5.64" y2="18.36"></line>
-          <line x1="18.36" y1="5.64" x2="19.78" y2="4.22"></line>
-        </svg>
-        <svg id="themeIconMoon" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-          <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"></path>
-        </svg>
-        <span id="themeToggleLabel">Dark</span>
-      </button>
-    </div>
-  </header>
 
-  <!-- Navigation Bar (5 clear tabs) -->
-  <nav class="app-nav" aria-label="Main sections">
-    <div class="nav-inner">
-      <button class="nav-item active" data-tab="tabDashboard" type="button">
-        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-          <rect x="3" y="3" width="7" height="7" rx="1"></rect>
-          <rect x="14" y="3" width="7" height="7" rx="1"></rect>
-          <rect x="14" y="14" width="7" height="7" rx="1"></rect>
-          <rect x="3" y="14" width="7" height="7" rx="1"></rect>
-        </svg>
-        <span>Overview</span>
-        <span class="nav-counter" id="criticalCountBadge" style="display:none;">0</span>
-      </button>
-      <button class="nav-item" data-tab="tabRoute" type="button">
-        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-          <polygon points="1 6 1 22 8 18 16 22 23 18 23 2 16 6 8 2 1 6"></polygon>
-          <line x1="8" y1="2" x2="8" y2="18"></line>
-          <line x1="16" y1="6" x2="16" y2="22"></line>
-        </svg>
-        <span>Map</span>
-      </button>
-      <button class="nav-item" data-tab="tabAlerts" type="button">
-        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-          <path d="M9 11l3 3L22 4"></path>
-          <path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"></path>
-        </svg>
-        <span>Collection Tasks</span>
-      </button>
-      <button class="nav-item" data-tab="tabSimulator" type="button">
-        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-          <polyline points="22 12 18 12 15 21 9 3 6 12 2 12"></polyline>
-        </svg>
-        <span>Sensor Check</span>
-      </button>
-      <button class="nav-item" data-tab="tabHowItWorks" type="button">
-        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-          <path d="M12 2L2 7l10 5 10-5-10-5z"></path>
-          <path d="M2 17l10 5 10-5"></path>
-          <path d="M2 12l10 5 10-5"></path>
-        </svg>
-        <span>How It Works</span>
-      </button>
-    </div>
-  </nav>
-
-  <!-- Main View -->
-  <main class="main-wrapper">
+      <!-- Main View -->
+      <main class="main-wrapper">
 
     <!-- ========================================== -->
     <!-- TAB 1: OVERVIEW                            -->
@@ -345,7 +481,7 @@
       <details class="demo-tools" id="overviewDemoTools">
         <summary class="demo-tools-summary">
           <span>Demo tools</span>
-          <span class="demo-tools-hint">Optional controls for testing GPS, sound alerts, and resetting sample bins</span>
+          <span class="demo-tools-hint">Optional controls for testing GPS and resetting sample bins</span>
         </summary>
         <div class="demo-tools-body">
           <div class="demo-tools-row">
@@ -354,13 +490,6 @@
                 <polygon points="3 11 22 2 13 21 11 13 3 11"></polygon>
               </svg>
               <span>GPS: Offline</span>
-            </button>
-            <button id="btnSoundToggle" class="btn btn-secondary" type="button" title="Mute or enable pickup alert chimes">
-              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"></polygon>
-                <path d="M19.07 4.93a10 10 0 0 1 0 14.14M15.54 8.46a5 5 0 0 1 0 7.07"></path>
-              </svg>
-              <span>Audio: On</span>
             </button>
             <button id="btnResetDemo" class="btn btn-secondary" type="button" title="Restore sample bin levels and logs (keeps saved bin names unless reset individually)">
               <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
@@ -832,20 +961,34 @@
       </div>
     </section>
 
-  </main>
+      </main>
 
-  <!-- Footer -->
-  <footer class="app-footer">
-    <div>EcoPulse Smart Waste Monitoring &bull; Live ESP32 Telemetry &amp; Campus Collection</div>
-  </footer>
+      <!-- Footer -->
+      <footer class="app-footer">
+        <div class="footer-eco-mark" aria-hidden="true">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none">
+            <path d="M19 4C11.5 4.5 6.5 9 5.5 16.5c6.5.8 12.2-3.5 13.5-12.5Z" fill="currentColor" fill-opacity="0.22" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/>
+            <path d="M5.5 18.5c2.2-4 5.5-7.4 10.5-10.5" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/>
+          </svg>
+        </div>
+        <div>EcoPulse Smart Waste Monitoring &bull; Live ESP32 Telemetry &amp; Campus Collection</div>
+      </footer>
+    </div>
+  </div>
 
   <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" crossorigin=""></script>
+  <script src="push-config.js"></script>
+  <script src="intro.js"></script>
   <script src="app.js"></script>
   <script type="module" src="howitworks3d.js"></script>
   <script>
     if ('serviceWorker' in navigator) {
       window.addEventListener('load', () => {
-        navigator.serviceWorker.register('/sw.js').catch(err => console.log('SW registration error:', err));
+        navigator.serviceWorker.register('/sw.js').then((reg) => {
+          if (window.app && typeof window.app.onServiceWorkerReady === 'function') {
+            window.app.onServiceWorkerReady(reg);
+          }
+        }).catch(err => console.log('SW registration error:', err));
       });
     }
   </script>
