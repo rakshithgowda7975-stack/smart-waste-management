@@ -8,6 +8,9 @@ const LIVE_URL = "https://smart-dustbin-demo-default-rtdb.firebaseio.com/bins/bi
 const BIN_NAMES_URL = "https://smart-dustbin-demo-default-rtdb.firebaseio.com/config/binNames.json";
 const BIN_NAME_PUT_URL = (binId) =>
   `https://smart-dustbin-demo-default-rtdb.firebaseio.com/config/binNames/${encodeURIComponent(binId)}.json`;
+const OPERATIONS_BASE_URL = "https://smart-dustbin-demo-default-rtdb.firebaseio.com/operations";
+const OPERATIONS_URL = `${OPERATIONS_BASE_URL}.json`;
+const SOLE_ADMIN_UID = "AjcWfJxaqFQHdLp7Cfk8Dg2QvpN2";
 
 const BIN_NAMES_STORAGE_KEY = "ecopulse_bin_names_v1";
 const BIN_NAMES_SYNC_KEY = "ecopulse_bin_names_local_only_v1";
@@ -198,6 +201,10 @@ class SmartWasteApp {
 
     this.initElements();
     this.syncThemeUI();
+    this.authUser = null;
+    this.authIdToken = null;
+    this.firebaseAuth = null;
+    this.opsPollTick = 0;
     this.deferredInstallPrompt = null;
     this.swRegistration = null;
     this.highlightedBinId = null;
@@ -206,11 +213,14 @@ class SmartWasteApp {
     this.pushNotifiedState = this.loadPushNotifiedState();
     this.introCompleted = !(window.ecoIntroController && !window.ecoIntroController.finished);
     this.bindEvents();
+    this.initAdminAuth();
     this.initPwaInstall();
     this.initPushNotifications();
+    this.syncAdminControlsUI();
     this.startCooldownInterval();
     this.render();
     this.loadRemoteBinNames();
+    this.loadRemoteOperations();
     this.startLivePolling();
     if (this.introCompleted && this.pendingDeepLinkBinId) {
       this.focusBinFromNotification(this.pendingDeepLinkBinId);
@@ -553,6 +563,31 @@ class SmartWasteApp {
     this.notifPromptDesc = document.getElementById("notifPromptDesc");
     this.btnBannerEnableNotif = document.getElementById("btnBannerEnableNotif");
     this.btnDismissNotifBanner = document.getElementById("btnDismissNotifBanner");
+
+    this.btnAdminAuth = document.getElementById("btnAdminAuth");
+    this.btnAdminAuthLabel = document.getElementById("btnAdminAuthLabel");
+    this.readonlyModeBadge = document.getElementById("readonlyModeBadge");
+    this.refillBar = document.querySelector(".refill-bar");
+    this.overviewDemoTools = document.getElementById("overviewDemoTools");
+    this.adminAuthModal = document.getElementById("adminAuthModal");
+    this.adminAuthBackdrop = document.getElementById("adminAuthBackdrop");
+    this.btnCloseAdminModal = document.getElementById("btnCloseAdminModal");
+    this.btnCancelAdminModal = document.getElementById("btnCancelAdminModal");
+    this.btnDoneAdminModal = document.getElementById("btnDoneAdminModal");
+    this.adminAuthConfigWarning = document.getElementById("adminAuthConfigWarning");
+    this.adminAuthError = document.getElementById("adminAuthError");
+    this.formAdminSignIn = document.getElementById("formAdminSignIn");
+    this.adminEmailInput = document.getElementById("adminEmailInput");
+    this.adminPasswordInput = document.getElementById("adminPasswordInput");
+    this.btnAdminSignInSubmit = document.getElementById("btnAdminSignInSubmit");
+    this.adminVerifySection = document.getElementById("adminVerifySection");
+    this.adminPendingEmail = document.getElementById("adminPendingEmail");
+    this.btnSendAdminVerify = document.getElementById("btnSendAdminVerify");
+    this.btnRefreshAdminVerify = document.getElementById("btnRefreshAdminVerify");
+    this.btnPendingSignOut = document.getElementById("btnPendingSignOut");
+    this.adminSignedInSection = document.getElementById("adminSignedInSection");
+    this.adminSignedInEmail = document.getElementById("adminSignedInEmail");
+    this.btnAdminSignOut = document.getElementById("btnAdminSignOut");
   }
 
   syncThemeUI() {
@@ -603,9 +638,44 @@ class SmartWasteApp {
     }
     if (this.btnDemoTagGps) {
       this.btnDemoTagGps.addEventListener("click", () => {
+        if (!this.requireVerifiedAdmin("recalibrate bin GPS coordinates")) return;
         const targetId = this.demoGpsBinSelect ? this.demoGpsBinSelect.value : LIVE_BIN_ID;
         if (targetId) this.tagBinWithUserGPS(targetId);
       });
+    }
+
+    if (this.btnAdminAuth) {
+      this.btnAdminAuth.addEventListener("click", () => this.openAdminAuthModal());
+    }
+    if (this.adminAuthBackdrop) {
+      this.adminAuthBackdrop.addEventListener("click", () => this.closeAdminAuthModal());
+    }
+    if (this.btnCloseAdminModal) {
+      this.btnCloseAdminModal.addEventListener("click", () => this.closeAdminAuthModal());
+    }
+    if (this.btnCancelAdminModal) {
+      this.btnCancelAdminModal.addEventListener("click", () => this.closeAdminAuthModal());
+    }
+    if (this.btnDoneAdminModal) {
+      this.btnDoneAdminModal.addEventListener("click", () => this.closeAdminAuthModal());
+    }
+    if (this.formAdminSignIn) {
+      this.formAdminSignIn.addEventListener("submit", (e) => {
+        e.preventDefault();
+        this.signInAdminFromForm();
+      });
+    }
+    if (this.btnSendAdminVerify) {
+      this.btnSendAdminVerify.addEventListener("click", () => this.sendAdminVerificationEmail());
+    }
+    if (this.btnRefreshAdminVerify) {
+      this.btnRefreshAdminVerify.addEventListener("click", () => this.refreshAdminVerificationStatus());
+    }
+    if (this.btnPendingSignOut) {
+      this.btnPendingSignOut.addEventListener("click", () => this.signOutAdmin());
+    }
+    if (this.btnAdminSignOut) {
+      this.btnAdminSignOut.addEventListener("click", () => this.signOutAdmin());
     }
     window.addEventListener("resize", () => {
       if (this.routeMap) this.routeMap.invalidateSize();
@@ -636,7 +706,8 @@ class SmartWasteApp {
     }
 
     if (this.btnResetDemo) {
-      this.btnResetDemo.addEventListener("click", () => {
+      this.btnResetDemo.addEventListener("click", async () => {
+        if (!this.requireVerifiedAdmin("reset demo bins and logs")) return;
         if (confirm("Reset sample bin fill levels and activity logs? Custom bin names will be preserved.")) {
           localStorage.removeItem("ecopulse_bins_v2");
           localStorage.removeItem("ecopulse_logs_v2");
@@ -654,6 +725,7 @@ class SmartWasteApp {
           this.addLog("SYSTEM", "SYS-00", "Sample bin levels and logs reset to baseline.");
           this.saveBins();
           this.render();
+          await this.syncOperationsResetToFirebase();
           this.pollLiveBin();
           this.showToast("Sample Data Reset", "Demo bin levels and logs restored.", "info");
         }
@@ -733,16 +805,29 @@ class SmartWasteApp {
 
     if (this.btnSendReading) {
       this.btnSendReading.addEventListener("click", () => {
+        if (!this.requireVerifiedAdmin("update demo bin levels")) return;
         if (this.simBinSelect && this.simBinSelect.value === LIVE_BIN_ID) return;
         const rawDistance = parseFloat(this.simDistanceInput.value);
         this.processSensorReading(this.simBinSelect.value, rawDistance);
+        const updatedBin = this.bins.find(b => b.id === this.simBinSelect.value);
+        if (updatedBin) {
+          this.syncOperationToFirebase("demoBins", updatedBin.id, {
+            currentDistanceCm: updatedBin.currentDistanceCm,
+            updatedAt: Date.now()
+          });
+        }
       });
     }
 
     if (this.chkFastCooldown) {
       this.chkFastCooldown.addEventListener("change", (e) => {
+        if (!this.requireVerifiedAdmin("modify alert cooldown settings")) {
+          e.target.checked = this.fastCooldownMode;
+          return;
+        }
         this.fastCooldownMode = e.target.checked;
         this.cooldownDuration = this.fastCooldownMode ? 30 : 3600;
+        this.syncConfigSettingToFirebase("fastCooldownMode", this.fastCooldownMode);
         this.showToast(
           "Alert Cooldown Updated",
           this.fastCooldownMode ? "Test mode active: repeat-alert cooldown shortened to 30s." : "Standard 60-minute cooldown active.",
@@ -753,6 +838,7 @@ class SmartWasteApp {
 
     if (this.btnToggleSimulate) {
       this.btnToggleSimulate.addEventListener("click", () => {
+        if (!this.requireVerifiedAdmin("toggle auto-simulation")) return;
         this.autoSimulate = !this.autoSimulate;
         if (this.autoSimulate) {
           this.btnToggleSimulate.textContent = "Stop Auto-Simulate";
@@ -771,10 +857,12 @@ class SmartWasteApp {
     }
 
     if (this.btnClearLogs) {
-      this.btnClearLogs.addEventListener("click", () => {
+      this.btnClearLogs.addEventListener("click", async () => {
+        if (!this.requireVerifiedAdmin("clear audit logs")) return;
         this.logs = [];
         this.saveLogs();
         this.renderLogs();
+        await this.deleteOperationPathFromFirebase("logs");
       });
     }
 
@@ -816,6 +904,7 @@ class SmartWasteApp {
 
   // Editable Bin Name Handlers
   startEditingBinName(binId) {
+    if (!this.requireVerifiedAdmin("rename bins")) return;
     const bin = this.bins.find(b => b.id === binId);
     if (!bin) return;
     this.editingBinId = binId;
@@ -859,6 +948,13 @@ class SmartWasteApp {
   }
 
   async commitEditingBinName(binId) {
+    if (!this.requireVerifiedAdmin("rename bins")) return;
+    const idToken = await this.getFreshAdminIdToken();
+    if (!idToken) {
+      this.showToast("Authentication Required", "Sign in as the verified EcoPulse administrator to save bin names.", "warning");
+      return;
+    }
+
     const input = document.getElementById(`binNameInput-${binId}`);
     const rawValue = input ? input.value : this.editingDraftName;
     const cleanName = this.sanitizeBinName(rawValue);
@@ -874,6 +970,9 @@ class SmartWasteApp {
     const bin = this.bins.find(b => b.id === binId);
     if (!bin) return;
 
+    const prevSaved = this.savedBinNames[binId];
+    const prevName = bin.name;
+
     this.savedBinNames[binId] = cleanName;
     this.saveBinNamesCache();
     bin.name = cleanName;
@@ -884,7 +983,6 @@ class SmartWasteApp {
     this.editingDraftName = "";
     this.editingError = "";
 
-    this.addLog("CONFIG", binId, `Bin renamed to "${cleanName}".`);
     this.render();
     if (this.userLocation) {
       this.onGPSLocationUpdated();
@@ -892,7 +990,7 @@ class SmartWasteApp {
     this.syncSimulatorWithSelectedBin();
 
     try {
-      const response = await fetch(BIN_NAME_PUT_URL(binId), {
+      const response = await fetch(`${BIN_NAME_PUT_URL(binId)}?auth=${encodeURIComponent(idToken)}`, {
         method: "PUT",
         keepalive: true,
         headers: { "Content-Type": "application/json" },
@@ -902,15 +1000,30 @@ class SmartWasteApp {
         throw new Error(`HTTP ${response.status}`);
       }
       this.setBinNamesLocalOnly(false);
+      this.addLog("CONFIG", binId, `Bin renamed to "${cleanName}".`);
       this.showToast("Bin Renamed", `"${cleanName}" saved to cloud.`, "success");
     } catch (e) {
       console.warn("Firebase bin name PUT failed", e);
+      if (prevSaved !== undefined) this.savedBinNames[binId] = prevSaved;
+      else delete this.savedBinNames[binId];
+      this.saveBinNamesCache();
+      bin.name = prevName;
+      this.applyBinNamesToState();
+      this.saveBins();
+      this.render();
       this.setBinNamesLocalOnly(true);
-      this.showToast("Saved on This Device Only", `"${cleanName}" cached locally because Firebase could not be reached.`, "warning");
+      this.showToast("Write Rejected by Firebase", "Your account lacks verified write permission for bin names.", "danger");
     }
   }
 
   async resetBinNameToDefault(binId) {
+    if (!this.requireVerifiedAdmin("restore default bin names")) return;
+    const idToken = await this.getFreshAdminIdToken();
+    if (!idToken) {
+      this.showToast("Authentication Required", "Sign in as the verified EcoPulse administrator to restore bin names.", "warning");
+      return;
+    }
+
     const bin = this.bins.find(b => b.id === binId);
     if (!bin) return;
     const defaultName = this.getDefaultBinName(binId);
@@ -925,7 +1038,6 @@ class SmartWasteApp {
     this.editingDraftName = "";
     this.editingError = "";
 
-    this.addLog("CONFIG", binId, `Restored default bin name "${defaultName}".`);
     this.render();
     if (this.userLocation) {
       this.onGPSLocationUpdated();
@@ -933,7 +1045,7 @@ class SmartWasteApp {
     this.syncSimulatorWithSelectedBin();
 
     try {
-      const response = await fetch(BIN_NAME_PUT_URL(binId), {
+      const response = await fetch(`${BIN_NAME_PUT_URL(binId)}?auth=${encodeURIComponent(idToken)}`, {
         method: "PUT",
         keepalive: true,
         headers: { "Content-Type": "application/json" },
@@ -943,11 +1055,12 @@ class SmartWasteApp {
         throw new Error(`HTTP ${response.status}`);
       }
       this.setBinNamesLocalOnly(false);
+      this.addLog("CONFIG", binId, `Restored default bin name "${defaultName}".`);
       this.showToast("Default Name Restored", `${binId} restored to "${defaultName}".`, "info");
     } catch (e) {
       console.warn("Firebase bin name reset PUT failed", e);
       this.setBinNamesLocalOnly(true);
-      this.showToast("Saved on This Device Only", `Restored "${defaultName}" locally because Firebase could not be reached.`, "warning");
+      this.showToast("Write Rejected by Firebase", "Could not update default bin name in Firebase.", "warning");
     }
   }
 
@@ -958,6 +1071,7 @@ class SmartWasteApp {
 
   // Send collection action from Overview card
   sendCollectionForBin(binId) {
+    if (!this.requireVerifiedAdmin("dispatch collection tasks")) return;
     const bin = this.bins.find(b => b.id === binId);
     if (!bin) return;
     const fill = this.getBinFillPercent(bin);
@@ -965,6 +1079,20 @@ class SmartWasteApp {
       bin.manualPickupRequested = true;
       this.saveBins();
       this.addLog("DISPATCH", bin.id, `Manual collection requested for ${bin.name} (${fill}% full).`);
+      this.syncOperationToFirebase("dispatches", `DISP-${bin.id}-${Date.now()}`, {
+        binId: bin.id,
+        binName: bin.name,
+        fillPercent: fill,
+        timestamp: Date.now(),
+        adminUid: this.authUser.uid
+      });
+      if (bin.id !== LIVE_BIN_ID) {
+        this.syncOperationToFirebase("demoBins", bin.id, {
+          currentDistanceCm: bin.currentDistanceCm,
+          manualPickupRequested: true,
+          updatedAt: Date.now()
+        });
+      }
       this.showToast("Collection Requested", `Added pickup task for ${bin.name}.`, "info");
     }
     this.render();
@@ -1134,6 +1262,7 @@ class SmartWasteApp {
   }
 
   tagBinWithUserGPS(binId) {
+    if (!this.requireVerifiedAdmin("recalibrate bin GPS coordinates")) return;
     if (!this.userLocation) {
       this.showToast("GPS Inactive", "Turn on GPS in Demo tools or Map first to capture your location.", "warning");
       return;
@@ -1227,6 +1356,7 @@ class SmartWasteApp {
   }
 
   refillDemoBins(mode) {
+    if (!this.requireVerifiedAdmin("refill demo bins")) return;
     const demoBins = this.bins.filter(b => b.id !== LIVE_BIN_ID);
     if (demoBins.length === 0) return;
 
@@ -1261,6 +1391,13 @@ class SmartWasteApp {
 
     const summary = demoBins.map(b => `${b.id}: ${this.getBinFillPercent(b)}%`).join(", ");
     this.addLog("REFILL", "DEMO", `Demo bins refilled (${modeLabel}) — ${summary}.`);
+    demoBins.forEach(bin => {
+      this.syncOperationToFirebase("demoBins", bin.id, {
+        currentDistanceCm: bin.currentDistanceCm,
+        manualPickupRequested: false,
+        updatedAt: Date.now()
+      });
+    });
     this.syncSimulatorWithSelectedBin();
     this.showToast("Demo bins refilled", `${modeLabel} applied to BIN-102 through BIN-106.`, "success");
   }
@@ -1511,6 +1648,7 @@ class SmartWasteApp {
   }
 
   emptyBin(binId) {
+    if (!this.requireVerifiedAdmin("mark bins as emptied")) return;
     if (binId === LIVE_BIN_ID) {
       return this.verifyBinClearance(binId);
     }
@@ -1529,6 +1667,18 @@ class SmartWasteApp {
       bin.id,
       `Service event logged for ${bin.name}. Bin cleared to baseline depth (${bin.heightCm} cm).`
     );
+    this.syncOperationToFirebase("clearances", `CLR-${bin.id}-${Date.now()}`, {
+      binId: bin.id,
+      binName: bin.name,
+      timestamp: Date.now(),
+      adminUid: this.authUser.uid,
+      distanceCm: bin.heightCm
+    });
+    this.syncOperationToFirebase("demoBins", bin.id, {
+      currentDistanceCm: bin.heightCm,
+      manualPickupRequested: false,
+      updatedAt: Date.now()
+    });
 
     this.showToast("Bin Emptied", `${bin.name} marked as emptied and reset.`, "success");
     this.saveBins();
@@ -1651,6 +1801,7 @@ class SmartWasteApp {
   }
 
   async verifyBinClearance(binId) {
+    if (!this.requireVerifiedAdmin("verify live bin clearance")) return;
     if (binId !== LIVE_BIN_ID) {
       return this.emptyBin(binId);
     }
@@ -1754,6 +1905,14 @@ class SmartWasteApp {
               liveBin.id,
               `Clearance confirmed by live sensor (${calc.correctedDistance} cm, ${calc.fillPercent}% fill). Hysteresis timer cleared.`
             );
+            this.syncOperationToFirebase("clearances", `CLR-${liveBin.id}-${Date.now()}`, {
+              binId: liveBin.id,
+              binName: liveBin.name,
+              timestamp: Date.now(),
+              adminUid: this.authUser.uid,
+              distanceCm: calc.correctedDistance,
+              fillPercent: calc.fillPercent
+            });
             this.showToast(
               "Clearance Confirmed",
               `${liveBin.name} verified empty by live sensor (${calc.fillPercent}% fill).`,
@@ -1868,6 +2027,10 @@ class SmartWasteApp {
       } else {
         this.checkLiveStatusTimeout();
       }
+      this.opsPollTick = (this.opsPollTick || 0) + 1;
+      if (this.opsPollTick % 5 === 0) {
+        this.loadRemoteOperations();
+      }
     } catch (e) {
       this.liveState.fetchFailed = true;
       this.checkLiveStatusTimeout();
@@ -1904,6 +2067,15 @@ class SmartWasteApp {
     if (this.logs.length > 250) this.logs.pop();
     this.saveLogs();
     this.renderLogs();
+    if (this.isVerifiedAdmin() && ["ADMIN", "CONFIG", "DISPATCH", "SERVICE", "REFILL", "CALIBRATION", "SYSTEM"].includes(type)) {
+      this.syncOperationToFirebase("logs", `${item.id}-${Date.now()}`, {
+        timestamp: item.timestamp,
+        binId: item.binId,
+        type: item.type,
+        message: item.message,
+        createdAt: Date.now()
+      });
+    }
   }
 
   formatTime(totalSeconds) {
@@ -2137,7 +2309,8 @@ class SmartWasteApp {
         distanceBadge = `<span class="chip chip-dist">${dMeters < 1000 ? dMeters + " m" : (dMeters / 1000).toFixed(2) + " km"} away</span>`;
       }
 
-      const isEditing = this.editingBinId === bin.id;
+      const isAdmin = this.isVerifiedAdmin();
+      const isEditing = isAdmin && this.editingBinId === bin.id;
       const titleSection = isEditing
         ? `
           <form class="bin-edit-form" id="binEditForm-${escapeHtml(bin.id)}" onsubmit="event.preventDefault(); window.app.commitEditingBinName('${escapeHtml(bin.id)}');">
@@ -2162,6 +2335,7 @@ class SmartWasteApp {
         : `
           <div class="bin-name-row">
             <h3 class="bin-name">${escapeHtml(bin.name)}</h3>
+            ${isAdmin ? `
             <button
               class="btn-edit-name"
               type="button"
@@ -2173,11 +2347,11 @@ class SmartWasteApp {
                 <path d="M12 20h9"></path>
                 <path d="M16.5 3.5a2.121 2.121 0 1 1 3 3L7 19l-4 1 1-4L16.5 3.5z"></path>
               </svg>
-            </button>
+            </button>` : ""}
           </div>
         `;
 
-      const showMainAction = fill >= 60;
+      const showMainAction = isAdmin && fill >= 60;
       const actionButton = showMainAction
         ? `
           <div class="bin-actions">
@@ -2329,12 +2503,12 @@ class SmartWasteApp {
 
           <div class="ticket-actions">
             ${directionsBtn}
-            <button
+            ${this.isVerifiedAdmin() ? `<button
               class="btn btn-primary"
               type="button"
               ${isLiveBin && this.isVerifyingClearance ? "disabled" : ""}
               onclick="window.app.${isLiveBin ? "verifyBinClearance" : "emptyBin"}('${escapeHtml(bin.id)}')"
-            >${btnText}</button>
+            >${btnText}</button>` : ""}
           </div>
         </div>
       `;
@@ -3057,6 +3231,366 @@ class SmartWasteApp {
       if (cleanUrl.searchParams.has("bin")) {
         cleanUrl.searchParams.delete("bin");
         window.history.replaceState({}, "", cleanUrl.pathname + cleanUrl.search + cleanUrl.hash);
+      }
+    } catch (e) {}
+  }
+
+  hasValidFirebaseAuthConfig() {
+    const cfg = window.ECOPULSE_PUSH_CONFIG && window.ECOPULSE_PUSH_CONFIG.firebaseConfig;
+    return Boolean(cfg && cfg.apiKey && cfg.authDomain && cfg.projectId && cfg.appId);
+  }
+
+  isVerifiedAdmin() {
+    return Boolean(
+      this.authUser &&
+      this.authUser.uid === SOLE_ADMIN_UID &&
+      this.authUser.emailVerified === true &&
+      this.authIdToken
+    );
+  }
+
+  requireVerifiedAdmin(actionLabel) {
+    if (this.isVerifiedAdmin()) return true;
+    this.showToast(
+      "Read-Only Mode",
+      `Administrator sign-in is required to ${actionLabel || "modify dashboard data"}.`,
+      "warning"
+    );
+    return false;
+  }
+
+  async getFreshAdminIdToken() {
+    if (!this.authUser || this.authUser.uid !== SOLE_ADMIN_UID || !this.authUser.emailVerified) {
+      return null;
+    }
+    try {
+      if (typeof this.authUser.getIdToken === "function") {
+        const token = await this.authUser.getIdToken();
+        this.authIdToken = token || null;
+        return this.authIdToken;
+      }
+      return this.authIdToken || null;
+    } catch (e) {
+      return null;
+    }
+  }
+
+  async initAdminAuth() {
+    if (!this.hasValidFirebaseAuthConfig()) {
+      this.syncAdminControlsUI();
+      return;
+    }
+    try {
+      await this.loadScriptOnce("https://www.gstatic.com/firebasejs/10.14.1/firebase-app-compat.js");
+      await this.loadScriptOnce("https://www.gstatic.com/firebasejs/10.14.1/firebase-auth-compat.js");
+      const cfg = window.ECOPULSE_PUSH_CONFIG.firebaseConfig;
+      if (!window.firebase.apps || window.firebase.apps.length === 0) {
+        window.firebase.initializeApp(cfg);
+      }
+      this.firebaseAuth = window.firebase.auth();
+      await this.firebaseAuth.setPersistence(window.firebase.auth.Auth.Persistence.LOCAL);
+
+      this.firebaseAuth.onAuthStateChanged(async (user) => {
+        if (!user) {
+          this.authUser = null;
+          this.authIdToken = null;
+          this.editingBinId = null;
+          this.syncAdminControlsUI();
+          this.render();
+          this.syncAdminModalView();
+          return;
+        }
+
+        if (user.uid !== SOLE_ADMIN_UID) {
+          this.authUser = null;
+          this.authIdToken = null;
+          try { await this.firebaseAuth.signOut(); } catch (e) {}
+          this.showAdminAuthError("Access denied: this Firebase account is not the EcoPulse sole administrator.");
+          this.syncAdminControlsUI();
+          this.render();
+          return;
+        }
+
+        this.authUser = user;
+        try {
+          this.authIdToken = user.emailVerified ? await user.getIdToken() : null;
+        } catch (e) {
+          this.authIdToken = null;
+        }
+        this.syncAdminControlsUI();
+        this.render();
+        this.syncAdminModalView();
+      });
+    } catch (e) {
+      console.warn("Firebase Auth SDK load error", e);
+    }
+  }
+
+  openAdminAuthModal() {
+    if (!this.adminAuthModal) return;
+    this.hideAdminAuthError();
+    this.syncAdminModalView();
+    this.adminAuthModal.hidden = false;
+    if (!this.authUser && this.adminEmailInput) {
+      requestAnimationFrame(() => this.adminEmailInput.focus());
+    }
+  }
+
+  closeAdminAuthModal() {
+    if (!this.adminAuthModal) return;
+    this.adminAuthModal.hidden = true;
+    this.hideAdminAuthError();
+    if (this.adminPasswordInput) this.adminPasswordInput.value = "";
+  }
+
+  showAdminAuthError(msg) {
+    if (!this.adminAuthError) return;
+    this.adminAuthError.textContent = msg;
+    this.adminAuthError.hidden = false;
+  }
+
+  hideAdminAuthError() {
+    if (!this.adminAuthError) return;
+    this.adminAuthError.textContent = "";
+    this.adminAuthError.hidden = true;
+  }
+
+  syncAdminModalView() {
+    const hasCfg = this.hasValidFirebaseAuthConfig();
+    if (this.adminAuthConfigWarning) {
+      this.adminAuthConfigWarning.hidden = hasCfg;
+    }
+
+    const isPendingVerify = Boolean(this.authUser && this.authUser.uid === SOLE_ADMIN_UID && !this.authUser.emailVerified);
+    const isVerified = this.isVerifiedAdmin();
+
+    if (this.formAdminSignIn) this.formAdminSignIn.hidden = Boolean(isPendingVerify || isVerified);
+    if (this.adminVerifySection) this.adminVerifySection.hidden = !isPendingVerify;
+    if (this.adminSignedInSection) this.adminSignedInSection.hidden = !isVerified;
+
+    if (isPendingVerify && this.adminPendingEmail) {
+      this.adminPendingEmail.textContent = this.authUser.email || "";
+    }
+    if (isVerified && this.adminSignedInEmail) {
+      this.adminSignedInEmail.textContent = this.authUser.email || "";
+    }
+  }
+
+  syncAdminControlsUI() {
+    const isAdmin = this.isVerifiedAdmin();
+    const isPending = Boolean(this.authUser && this.authUser.uid === SOLE_ADMIN_UID && !this.authUser.emailVerified);
+
+    if (this.btnAdminAuth && this.btnAdminAuthLabel) {
+      this.btnAdminAuth.classList.remove("is-admin-active", "is-admin-pending");
+      if (isAdmin) {
+        this.btnAdminAuth.classList.add("is-admin-active");
+        this.btnAdminAuthLabel.textContent = "Admin On";
+      } else if (isPending) {
+        this.btnAdminAuth.classList.add("is-admin-pending");
+        this.btnAdminAuthLabel.textContent = "Verify Admin";
+      } else {
+        this.btnAdminAuthLabel.textContent = "Admin";
+      }
+    }
+
+    if (this.readonlyModeBadge) this.readonlyModeBadge.hidden = isAdmin;
+    if (this.refillBar) this.refillBar.hidden = !isAdmin;
+    if (this.overviewDemoTools) this.overviewDemoTools.hidden = !isAdmin;
+    if (this.btnClearLogs) this.btnClearLogs.hidden = !isAdmin;
+    if (this.btnSendReading) this.btnSendReading.hidden = !isAdmin;
+    if (this.btnToggleSimulate) this.btnToggleSimulate.hidden = !isAdmin;
+    if (this.chkFastCooldown && this.chkFastCooldown.closest("label")) {
+      this.chkFastCooldown.closest("label").hidden = !isAdmin;
+    }
+  }
+
+  async signInAdminFromForm() {
+    this.hideAdminAuthError();
+    if (!this.hasValidFirebaseAuthConfig() || !this.firebaseAuth) {
+      this.showAdminAuthError("Firebase Web App config (apiKey, appId) is required in push-config.js before signing in.");
+      return;
+    }
+    const email = this.adminEmailInput ? this.adminEmailInput.value.trim() : "";
+    const password = this.adminPasswordInput ? this.adminPasswordInput.value : "";
+    if (!email || !password) {
+      this.showAdminAuthError("Enter both your administrator Gmail address and EcoPulse password.");
+      return;
+    }
+    if (this.btnAdminSignInSubmit) this.btnAdminSignInSubmit.disabled = true;
+    try {
+      const cred = await this.firebaseAuth.signInWithEmailAndPassword(email, password);
+      if (this.adminPasswordInput) this.adminPasswordInput.value = "";
+      const user = cred.user;
+      if (!user || user.uid !== SOLE_ADMIN_UID) {
+        await this.firebaseAuth.signOut();
+        this.showAdminAuthError("Unauthorized account: this UID is not permitted as EcoPulse administrator.");
+        return;
+      }
+      this.authUser = user;
+      this.authIdToken = user.emailVerified ? await user.getIdToken(true) : null;
+      this.syncAdminControlsUI();
+      this.syncAdminModalView();
+      this.render();
+
+      if (user.emailVerified) {
+        this.closeAdminAuthModal();
+        this.addLog("ADMIN", "SYS-00", "Verified administrator signed in.");
+        this.showToast("Administrator Signed In", "Protected controls unlocked for verified admin session.", "success");
+      } else {
+        this.showToast("Verify Email", "Send and confirm your Gmail verification link to unlock admin writes.", "warning");
+      }
+    } catch (err) {
+      const msg = err && err.message ? err.message : "Authentication failed.";
+      this.showAdminAuthError(msg);
+    } finally {
+      if (this.btnAdminSignInSubmit) this.btnAdminSignInSubmit.disabled = false;
+    }
+  }
+
+  async sendAdminVerificationEmail() {
+    if (!this.authUser) return;
+    try {
+      await this.authUser.sendEmailVerification();
+      this.showToast("Verification Email Sent", `Check ${this.authUser.email} and click the verification link.`, "info");
+    } catch (e) {
+      this.showAdminAuthError(e && e.message ? e.message : "Could not send verification email.");
+    }
+  }
+
+  async refreshAdminVerificationStatus() {
+    if (!this.authUser) return;
+    try {
+      await this.authUser.reload();
+      this.authUser = this.firebaseAuth.currentUser;
+      this.authIdToken = this.authUser && this.authUser.emailVerified ? await this.authUser.getIdToken(true) : null;
+      this.syncAdminControlsUI();
+      this.syncAdminModalView();
+      this.render();
+      if (this.isVerifiedAdmin()) {
+        this.closeAdminAuthModal();
+        this.showToast("Email Verified", "Administrator privileges active.", "success");
+      } else {
+        this.showAdminAuthError("Email still shows unverified. Open the link in your Gmail inbox first, then click Refresh.");
+      }
+    } catch (e) {
+      this.showAdminAuthError(e && e.message ? e.message : "Could not refresh status.");
+    }
+  }
+
+  async signOutAdmin() {
+    try {
+      if (this.firebaseAuth) await this.firebaseAuth.signOut();
+    } catch (e) {}
+    this.authUser = null;
+    this.authIdToken = null;
+    this.editingBinId = null;
+    this.syncAdminControlsUI();
+    this.syncAdminModalView();
+    this.render();
+    this.closeAdminAuthModal();
+    this.showToast("Signed Out", "Returned to read-only public dashboard view.", "info");
+  }
+
+  async syncOperationToFirebase(subPath, key, payload) {
+    if (!this.isVerifiedAdmin()) return false;
+    const token = await this.getFreshAdminIdToken();
+    if (!token) return false;
+    try {
+      const url = `${OPERATIONS_BASE_URL}/${encodeURIComponent(subPath)}/${encodeURIComponent(key)}.json?auth=${encodeURIComponent(token)}`;
+      const res = await fetch(url, {
+        method: "PUT",
+        keepalive: true,
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload)
+      });
+      return res.ok;
+    } catch (e) {
+      return false;
+    }
+  }
+
+  async syncConfigSettingToFirebase(settingKey, val) {
+    if (!this.isVerifiedAdmin()) return false;
+    const token = await this.getFreshAdminIdToken();
+    if (!token) return false;
+    try {
+      const url = `https://smart-dustbin-demo-default-rtdb.firebaseio.com/config/settings/${encodeURIComponent(settingKey)}.json?auth=${encodeURIComponent(token)}`;
+      const res = await fetch(url, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(val)
+      });
+      return res.ok;
+    } catch (e) {
+      return false;
+    }
+  }
+
+  async deleteOperationPathFromFirebase(subPath) {
+    if (!this.isVerifiedAdmin()) return false;
+    const token = await this.getFreshAdminIdToken();
+    if (!token) return false;
+    try {
+      const url = `${OPERATIONS_BASE_URL}/${encodeURIComponent(subPath)}.json?auth=${encodeURIComponent(token)}`;
+      const res = await fetch(url, { method: "DELETE" });
+      return res.ok;
+    } catch (e) {
+      return false;
+    }
+  }
+
+  async syncOperationsResetToFirebase() {
+    if (!this.isVerifiedAdmin()) return false;
+    const token = await this.getFreshAdminIdToken();
+    if (!token) return false;
+    try {
+      const res = await fetch(`${OPERATIONS_BASE_URL}.json?auth=${encodeURIComponent(token)}`, {
+        method: "DELETE"
+      });
+      return res.ok;
+    } catch (e) {
+      return false;
+    }
+  }
+
+  async loadRemoteOperations() {
+    try {
+      const res = await fetch(OPERATIONS_URL, { cache: "no-store" });
+      if (!res.ok) return;
+      const data = await res.json();
+      if (!data || typeof data !== "object") return;
+
+      let changed = false;
+      if (data.demoBins && typeof data.demoBins === "object") {
+        Object.keys(data.demoBins).forEach((binId) => {
+          if (binId === LIVE_BIN_ID) return;
+          const entry = data.demoBins[binId];
+          const bin = this.bins.find((b) => b.id === binId);
+          if (bin && entry && typeof entry.currentDistanceCm === "number") {
+            const calc = this.validateAndCalculate(bin, entry.currentDistanceCm);
+            bin.currentDistanceCm = calc.correctedDistance;
+            bin.status = calc.status;
+            bin.manualPickupRequested = Boolean(entry.manualPickupRequested);
+            changed = true;
+          }
+        });
+      }
+
+      if (data.logs && typeof data.logs === "object") {
+        const remoteLogs = Object.entries(data.logs)
+          .map(([k, v]) => ({ id: k.slice(0, 12), ...(v || {}) }))
+          .filter((l) => l.timestamp && l.binId && l.type && l.message)
+          .sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
+        if (remoteLogs.length > 0) {
+          this.logs = remoteLogs.slice(0, 200);
+          this.saveLogs();
+          changed = true;
+        }
+      }
+
+      if (changed) {
+        this.saveBins();
+        this.render();
       }
     } catch (e) {}
   }

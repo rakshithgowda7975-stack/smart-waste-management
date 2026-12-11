@@ -165,6 +165,13 @@
           </svg>
           <span id="themeToggleLabel">Dark</span>
         </button>
+        <button id="btnAdminAuth" class="btn btn-ghost header-action-btn" type="button" title="Administrator Sign-In">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <rect x="3" y="11" width="18" height="11" rx="2" ry="2"></rect>
+            <path d="M7 11V7a5 5 0 0 1 10 0v4"></path>
+          </svg>
+          <span id="btnAdminAuthLabel">Admin</span>
+        </button>
       </div>
     </header>
 
@@ -450,6 +457,7 @@
       <div class="panel-header">
         <div class="panel-title-group">
           <h2 class="panel-title">Smart Bins</h2>
+          <span id="readonlyModeBadge" class="sync-note">Read-only view</span>
           <span id="binNamesSyncNote" class="sync-note" style="display:none;" title="Could not reach Firebase config; names are cached in this browser">
             Saved on this device only
           </span>
@@ -973,6 +981,66 @@
         </div>
         <div>EcoPulse Smart Waste Monitoring &bull; Live ESP32 Telemetry &amp; Campus Collection</div>
       </footer>
+    </div>
+  </div>
+
+  <!-- Administrator Sign-In Modal (only opened when Administrator clicks Admin) -->
+  <div id="adminAuthModal" class="admin-auth-modal" role="dialog" aria-modal="true" aria-labelledby="adminAuthTitle" hidden>
+    <div id="adminAuthBackdrop" class="admin-auth-backdrop"></div>
+    <div class="admin-auth-dialog">
+      <div class="admin-auth-head">
+        <div>
+          <h2 id="adminAuthTitle" class="admin-auth-title">Administrator Access</h2>
+          <p class="admin-auth-sub">Public viewers stay read-only. Only the sole verified EcoPulse administrator may modify dashboard data.</p>
+        </div>
+        <button id="btnCloseAdminModal" class="btn btn-ghost btn-xs" type="button" aria-label="Close modal">&times;</button>
+      </div>
+
+      <div id="adminAuthConfigWarning" class="admin-auth-alert warning" hidden>
+        Firebase Web App <code>apiKey</code> is not configured in <code>push-config.js</code> yet. Sign-in requires your Firebase project&rsquo;s public Web App config.
+      </div>
+
+      <div id="adminAuthError" class="admin-auth-alert danger" hidden></div>
+
+      <!-- View 1: Email / Password Sign-In (No self-signup or registration option) -->
+      <form id="formAdminSignIn" class="admin-auth-form">
+        <div class="form-field">
+          <label for="adminEmailInput">Administrator Gmail</label>
+          <input id="adminEmailInput" class="admin-input" type="email" autocomplete="email" placeholder="your-admin@gmail.com" required>
+        </div>
+        <div class="form-field">
+          <label for="adminPasswordInput">EcoPulse Password</label>
+          <input id="adminPasswordInput" class="admin-input" type="password" autocomplete="current-password" placeholder="Enter your Firebase EcoPulse password" required>
+        </div>
+        <div class="admin-auth-actions">
+          <button id="btnAdminSignInSubmit" class="btn btn-primary" type="submit">Sign In as Administrator</button>
+          <button id="btnCancelAdminModal" class="btn btn-secondary" type="button">Cancel</button>
+        </div>
+      </form>
+
+      <!-- View 2: Signed in with Admin UID, waiting for Gmail verification -->
+      <div id="adminVerifySection" class="admin-auth-state-box" hidden>
+        <p class="admin-auth-state-copy">
+          Signed in as <strong id="adminPendingEmail"></strong>, but your email is not yet marked verified in Firebase Authentication. Verify your Gmail so Realtime Database rules grant write access.
+        </p>
+        <div class="admin-auth-actions">
+          <button id="btnSendAdminVerify" class="btn btn-primary" type="button">Send Verification Email</button>
+          <button id="btnRefreshAdminVerify" class="btn btn-secondary" type="button">I Verified &mdash; Refresh</button>
+          <button id="btnPendingSignOut" class="btn btn-ghost" type="button">Sign Out</button>
+        </div>
+      </div>
+
+      <!-- View 3: Verified Sole Administrator Active -->
+      <div id="adminSignedInSection" class="admin-auth-state-box" hidden>
+        <div class="admin-verified-pill">Verified Sole Administrator</div>
+        <p class="admin-auth-state-copy">
+          Signed in as <strong id="adminSignedInEmail"></strong>. Dashboard edit, dispatch, clearance verification, and demo controls are unlocked.
+        </p>
+        <div class="admin-auth-actions">
+          <button id="btnAdminSignOut" class="btn btn-danger" type="button">Sign Out</button>
+          <button id="btnDoneAdminModal" class="btn btn-secondary" type="button">Close</button>
+        </div>
+      </div>
     </div>
   </div>
 

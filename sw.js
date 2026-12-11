@@ -1,4 +1,4 @@
-const CACHE_NAME = "ecopulse-v11";
+const CACHE_NAME = "ecopulse-v13";
 const NETWORK_FIRST_PATHS = new Set([
   "/",
   "/index.html",
